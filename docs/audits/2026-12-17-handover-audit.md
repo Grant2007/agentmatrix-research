@@ -341,3 +341,22 @@ cross_check → deterministic_validation（事后独立重算哈希）
 - 新增可选门（`ic_ir`，可配置、**默认关**）：`configs/validation_gates.yaml` 增 `gates.ic_ir: {enabled: false, minimum_abs_ic_ir: 0.30}`；`deterministic_validation.py` 在 enabled 时才把 `ic_ir` 追加到门序末尾，默认 8 道门顺序/数量不变。回归测试 `tests/test_optional_ic_ir_gate.py` 3 条（默认关 8 门 / 开时 9 门且 `ic_ir` 在末位 / 阈值设 999 必判 rejected）。开关实测：enabled=true 时两条因子均新增 `ic_ir` 失败（`ic_ir` 0.0554 / -0.0252，均 < 0.30），已复原为 `false`。
 - 测试：上游基线全量 `437 passed / 3 failed`（+3 相对本地 434），3 条失败仍是 `tests/test_backtest_jobs.py`，与改动前既有失败同一批。
 - 未做（明确留白）：`needs_human` 分支本轮未触发（两条都是 rejected，非 needs_human）；真回测 / 组合优化 / 有效因子 dashboard 归集仍未接。
+
+### 2026-12-21 追加二：把面板的 5 个代理字段换成真实数据后重跑八道门
+
+- 动机：上一节的 `is_st / is_suspended / limit_up / limit_down / listed_date / circulation_a` 是代理值（`is_st` 全 False、流通股本靠 3% 换手反推），只能证明管道通，不能当判决。
+- 新增脚本（未改 pipeline 代码）：
+  - `scripts/fetch_baostock_fields.py`：baostock 逐票拉 `preclose, volume, amount, turn, tradestatus, isST`，落 CSV 缓存 493/493（第一次 63 个 `10001001` 报错，重跑补齐；`runtime/l2_real/` 共 57MB，已 gitignore）。
+  - `scripts/rebuild_l2_panel_real.py`：重建 `runtime/l2/validation_panel.parquet`，把 6 个字段换成真实值并写 `field_provenance`。
+- 真实值口径：`is_st`←`isST`；`is_suspended`←`tradestatus != 1`；`listed_date`←`ipoDate`；`de_listed_date`←`outDate`；`circulation_a`←`volume/(turn/100)`；`limit_up/down`←前收盘 ×(1±10%)（创业板 300/301、科创板 688 取 20%）。
+- **踩到的坑（必须记）**：baostock 的 `preclose` 是**原始价**而面板 `close` 是 qlib **后复权价**，直接相乘会让 86.8% 的行 `close >= limit_up` 被门过滤掉；改为用同基准的前一日 `close.shift(1)`，首日回退到 `preclose × (close_adj/close_raw)`。修后 `close>=limit_up` 占比 0.30%、`close<=limit_down` 0.08%、`limit_up/limit_down` 无 NaN。
+- 重建后面板：483,903 行 / 493 标的 / 1,615 交易日，`is_st` 57 行（2 只）、`is_suspended` 1 行、`circulation_a` 无缺失（中位数 1.25e10 股）。
+- 重跑结果（`runtime/l2/batch_run_real/`，配置与八道门未动）：
+
+| factor_id | status | 失败门 | rank_ic | t | style_r2 | retention | net_annualized |
+|---|---|---|---:|---:|---:|---:|---:|
+| `mom_20d_close` | rejected | `rank_ic`, `cost_adjusted_return` | 0.00453 | 0.638 | 0.192 | 2.653 | -0.0766 |
+| `reversal_1m` | rejected | `rank_ic`, `cost_adjusted_return` | 0.01013 | 1.403 | 0.238 | 0.793 | -0.0998 |
+
+- 与代理版对比：结论方向一致（两条都卡 `rank_ic` + `cost_adjusted_return`），但**数值变了**（`reversal_1m` 的 |t| 从 1.641→1.403、`retention` 2.653 显示 `mom_20d_close` 仍存在共线性偏大），说明代理值确实污染读数，不能当结论。
+- 仍未做：真回测 / 组合优化；`needs_human` 分支未触发（两条均 rejected）。
