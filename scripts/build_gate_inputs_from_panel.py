@@ -84,8 +84,37 @@ SPECS: dict[str, dict] = {
 }
 
 
+# configs/validation_gates.yaml → perturbation.multipliers (keep in sync)
+PERTURB_MULTIPLIERS = (0.8, 1.2)
+
+
 def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+# 8-gate `parameter_perturbation` needs a second, window-perturbed series for
+# every factor: rows whose factor_name is "<factor_id>|window=<w>" where w =
+# round(base_window * multiplier) for each multiplier in
+# configs/validation_gates.yaml → perturbation.multipliers (0.8 / 1.2).
+# Without them the gate is recorded as unmeasured and rules A+B (接龙10) make it
+# NOT passed — that is why all 6 factors failed this gate on the first ④-b run.
+def _perturbed_formula(fid: str, window: int) -> str:
+    """Formula for `fid` with its window parameter replaced by `window`."""
+    if fid == "audit_low_turnover":
+        return "-TURNOVER"                                   # window-less by nature
+    if fid == "mo_pb":
+        return f"MEAN(PB, {window})"
+    if fid == "lottery_max":
+        return f"MAX(RETURN, {window})"
+    if fid == "momentum_12_1":
+        # base: DELAY(CLOSE,21)/DELAY(CLOSE,252); scale the short leg with the long
+        short = max(1, int(round(21 * window / 252)))
+        return f"DELAY(CLOSE, {short}) / DELAY(CLOSE, {window}) - 1"
+    if fid == "reversal_1m":
+        return f"-(CLOSE / DELAY(CLOSE, {window}) - 1)"
+    if fid == "audit_book_to_price":
+        return "SAFE_DIV(1, PB)"                             # window-less by nature
+    raise KeyError(fid)
 
 
 def build(panel_path: Path, out_dir: Path) -> dict:
@@ -93,19 +122,28 @@ def build(panel_path: Path, out_dir: Path) -> dict:
     panel["date"] = pd.to_datetime(panel["date"]).dt.normalize()
     panel = panel.sort_values(["code", "date"]).reset_index(drop=True)
 
+    def _series(fid: str, formula: str, series_name: str) -> pd.DataFrame:
+        fn = compile_formula(formula, field_map=FIELD_MAP, alpha_name=f"_{fid}")
+        values = fn(panel)
+        return pd.DataFrame({
+            "date": panel["date"].to_numpy(),
+            "code": panel["code"].astype(str).to_numpy(),
+            "factor_name": series_name,
+            "value": pd.Series(values).to_numpy(),
+        })
+
     frames = []
     for fid, spec in SPECS.items():
         missing = [c for c in spec["fields"] if c not in panel.columns]
         if missing:
             raise KeyError(f"{fid}: panel has no column(s) {missing!r}")
-        fn = compile_formula(spec["formula"], field_map=FIELD_MAP, alpha_name=f"_{fid}")
-        values = fn(panel)
-        frames.append(pd.DataFrame({
-            "date": panel["date"].to_numpy(),
-            "code": panel["code"].astype(str).to_numpy(),
-            "factor_name": fid,
-            "value": pd.Series(values).to_numpy(),
-        }))
+        frames.append(_series(fid, spec["formula"], fid))
+        # perturbed variants for the parameter_perturbation gate
+        for mult in PERTURB_MULTIPLIERS:
+            w = max(1, int(round(spec["window"] * float(mult))))
+            variant = f"{fid}|window={w}"
+            if variant not in {f["factor_name"].iloc[0] for f in frames}:
+                frames.append(_series(fid, _perturbed_formula(fid, w), variant))
 
     out = pd.concat(frames, ignore_index=True).dropna(subset=["value"])
     out["date"] = pd.to_datetime(out["date"])
@@ -122,9 +160,12 @@ def build(panel_path: Path, out_dir: Path) -> dict:
         "data_end": str(out["date"].max().date()),
         "row_count": int(len(out)),
         "sha256": _sha256(fv_path),
+        # sidecar keys are BASE ids only (loader rejects the "|window=" marker here);
+        # perturbed series live in the parquet under "<id>|window=<w>".
         "factors": {fid: {"window": s["window"]} for fid, s in SPECS.items()},
         "value_definition": "; ".join(
             f"{fid} = {s['formula']} ({s['how']})" for fid, s in SPECS.items()),
+        "perturbation_multipliers": PERTURB_MULTIPLIERS,
     }
     (out_dir / "factor_values.parquet.json").write_text(
         json.dumps(sidecar, ensure_ascii=False, indent=1), encoding="utf-8")
