@@ -77,9 +77,14 @@ def align_sort(*frames: pd.DataFrame) -> tuple[pd.DataFrame, ...]:
     return tuple(frame.reindex(index=index, columns=columns) for frame in frames)
 
 
-def safe_div(left: pd.Series, right: pd.Series | float | int) -> pd.Series:
-    result = left.divide(right)
-    return result.replace([np.inf, -np.inf], np.nan)
+def safe_div(left: pd.Series | float | int, right: pd.Series | float | int) -> pd.Series:
+    # 2026-12-22 ④-b: left can be a scalar (e.g. SAFE_DIV(1, PB) from the
+    # dictionary's "BP = 1 / PB"); a bare float has no .divide.  np.divide
+    # handles mixed scalar/Series operands uniformly.
+    result = np.divide(left, right)
+    if isinstance(result, pd.Series):
+        return result.replace([np.inf, -np.inf], np.nan)
+    return pd.Series(result).replace([np.inf, -np.inf], np.nan)
 
 
 def signed_power(values: pd.DataFrame, power: float | pd.DataFrame) -> pd.DataFrame:

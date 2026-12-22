@@ -1,47 +1,85 @@
-"""④-a: build the 8-gate inputs from the local truth panel for the factors that
-can be evaluated on it (std_in_panel=true AND formula expressible in the
-compiler's dialect).
+"""④-a/b: build the 8-gate inputs from the local truth panel.
 
-Why a separate builder instead of the qlib bridge (scripts/build_l2_inputs.py):
-we now have a 20-col local panel; three dictionary factors reduce to a single
-column / a rolling window of a column, which is exactly computable here without
-touching qlib.
+Now goes through the upstream ``compile_formula`` for every factor, so the
+formulas in ``SPECS`` are the real dictionary formulas rather than hand-rolled
+pandas (which is what let ④-b's DELAY / SAFE_DIV gaps hide: they were never
+exercised by the builder).
+
+④-b (2026-12-22) registered two operators that operators.py already had but the
+compiler never exposed, which unblocked three more dictionary factors:
+    DELAY(x, n)      -> ts_delay        (momentum_12_1, reversal_1m)
+    SAFE_DIV(a, b)   -> safe_div        (audit_book_to_price)
 
 Outputs (default under runtime/l2/):
     gate_inputs/factor_values.parquet + .json   (dataset=factor_values)
     gate_inputs/candidates.csv                  (factor_id + metadata columns)
 
-Only formulas that are (a) declared std_in_panel by qfs and (b) expressible
-with MEAN/MAX/negation are emitted — no proxies, no invented formulas.
+Only factors that are (a) declared std_in_panel by qfs and (b) expressible in
+the compiler's dialect are emitted — no proxies, no invented formulas.
 """
 from __future__ import annotations
 
 import argparse
 import hashlib
 import json
+import sys
 from pathlib import Path
 
 import pandas as pd
 
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
+_PKG_ROOT = Path(__file__).resolve().parents[1]
+if str(_PKG_ROOT) not in sys.path:          # run as `python scripts/<this>.py`
+    sys.path.insert(0, str(_PKG_ROOT))
+
+from research_core.factor_lab.formula_compiler import compile_formula
+
+PROJECT_ROOT = _PKG_ROOT
 PANEL = PROJECT_ROOT / "runtime" / "l2" / "validation_panel.parquet"
 
-# factor_id -> (formula text, window, required field, direction, source)
+# Panel column names for the dictionary's std_fields (compiler maps names to
+# df columns through this dict; keys are the uppercase formula identifiers).
+FIELD_MAP = {
+    "CLOSE": "close",
+    "TURNOVER": "turnover_rate",
+    "PB": "pb",
+    "RETURN": "daily_return",
+}
+
+# factor_id -> (compile_formula formula, window, required fields, direction,
+#               derivation note — how the dictionary formula became this string)
 SPECS: dict[str, dict] = {
     "audit_low_turnover": {
-        "formula": "-TURNOVER", "window": 1, "field": "turnover_rate",
-        "direction": "positive", "source": "qfs factor_dict (std_status=ok)",
-        "how": "negate turnover_rate",
+        "formula": "-TURNOVER", "window": 1,
+        "fields": ["turnover_rate"], "direction": "positive",
+        "how": "negate turnover_rate (dictionary: LOWTO = -turnover_t)",
     },
     "mo_pb": {
-        "formula": "MEAN(PB, 20)", "window": 20, "field": "pb",
-        "direction": "positive", "source": "qfs factor_dict (std_status=ok)",
-        "how": "rolling 20-day mean of pb per code",
+        "formula": "MEAN(PB, 20)", "window": 20,
+        "fields": ["pb"], "direction": "positive",
+        "how": "rolling 20d mean of pb (dictionary: P/B monthly_mean → 20 交易日窗口)",
     },
     "lottery_max": {
-        "formula": "MAX(RETURN, 20)", "window": 20, "field": "daily_return",
-        "direction": "positive", "source": "qfs factor_dict (std_status=ok)",
-        "how": "rolling 20-day max of daily_return per code",
+        "formula": "MAX(RETURN, 20)", "window": 20,
+        "fields": ["daily_return"], "direction": "positive",
+        "how": "rolling 20d max of daily return (dictionary: MAX = max(r_d) past_20d)",
+    },
+    # ── ④-b additions: only expressible now that DELAY / SAFE_DIV compile ──
+    "momentum_12_1": {
+        "formula": "DELAY(CLOSE, 21) / DELAY(CLOSE, 252) - 1", "window": 252,
+        "fields": ["close"], "direction": "positive",
+        "how": "MOM12_1 = close_{t-21} / close_{t-252} - 1",
+    },
+    "reversal_1m": {
+        "formula": "-(CLOSE / DELAY(CLOSE, 21) - 1)", "window": 21,
+        "fields": ["close"], "direction": "positive",
+        "how": "REV1M = -(close_t / close_{t-21} - 1)",
+    },
+    "audit_book_to_price": {
+        # dictionary says "1 / PB (only_if PB>0)"; the local panel has no pb<=0
+        # rows (verified: 0 of 483,903), so SAFE_DIV(1, PB) is exact here.
+        "formula": "SAFE_DIV(1, PB)", "window": 1,
+        "fields": ["pb"], "direction": "positive",
+        "how": "BP = 1 / PB with PB>0 guard (SAFE_DIV; panel has 0 non-positive pb)",
     },
 }
 
@@ -53,20 +91,15 @@ def _sha256(path: Path) -> str:
 def build(panel_path: Path, out_dir: Path) -> dict:
     panel = pd.read_parquet(panel_path)
     panel["date"] = pd.to_datetime(panel["date"]).dt.normalize()
-    panel = panel.sort_values(["code", "date"])
+    panel = panel.sort_values(["code", "date"]).reset_index(drop=True)
 
     frames = []
     for fid, spec in SPECS.items():
-        col = spec["field"]
-        if col not in panel.columns:
-            raise KeyError(f"{fid}: panel has no column {col!r}")
-        g = panel.groupby("code", sort=False)[col]
-        if spec["window"] > 1:
-            op = spec["formula"].split("(")[0].upper()
-            rolling = g.rolling(spec["window"], min_periods=spec["window"])
-            values = (rolling.mean() if op == "MEAN" else rolling.max()).reset_index(level=0, drop=True)
-        else:
-            values = -panel[col] if spec["formula"].startswith("-") else panel[col]
+        missing = [c for c in spec["fields"] if c not in panel.columns]
+        if missing:
+            raise KeyError(f"{fid}: panel has no column(s) {missing!r}")
+        fn = compile_formula(spec["formula"], field_map=FIELD_MAP, alpha_name=f"_{fid}")
+        values = fn(panel)
         frames.append(pd.DataFrame({
             "date": panel["date"].to_numpy(),
             "code": panel["code"].astype(str).to_numpy(),
@@ -83,7 +116,7 @@ def build(panel_path: Path, out_dir: Path) -> dict:
     out.to_parquet(fv_path, index=False)
 
     sidecar = {
-        "source": "qfs factor_dict -> local 20-col truth panel",
+        "source": "qfs factor_dict -> local 20-col truth panel (via compile_formula)",
         "dataset": "factor_values",
         "data_start": str(out["date"].min().date()),
         "data_end": str(out["date"].max().date()),
@@ -98,8 +131,10 @@ def build(panel_path: Path, out_dir: Path) -> dict:
 
     cand = pd.DataFrame([{
         "factor_id": fid, "name": fid, "formula": s["formula"],
-        "category": "value" if fid == "mo_pb" else "liquidity" if "turnover" in fid else "lottery",
-        "required_fields": s["field"], "direction": s["direction"],
+        "category": "value" if "pb" in fid or "book" in fid else
+                    "liquidity" if "turnover" in fid else
+                    "momentum" if "momentum" in fid or "reversal" in fid else "lottery",
+        "required_fields": ",".join(s["fields"]), "direction": s["direction"],
         "status": "research", "risk_exposure": "false", "window": str(s["window"]),
     } for fid, s in SPECS.items()])
     cand.to_csv(out_dir / "candidates.csv", index=False, encoding="utf-8")

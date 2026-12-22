@@ -285,6 +285,10 @@ _PANEL_OPERATORS: dict[str, tuple[str, int]] = {
     "RANK":          ("cross_sectional_rank", 1),
     "TS_RANK":       ("ts_rank",               1),
     "DELTA":         ("ts_delta",              1),
+    # 2026-12-22 ④-b: DELAY(x, n) — lag, i.e. x_{t-n}.  ts_delay() already
+    # existed in operators.py but was never registered, so any formula using
+    # DELAY fell through to the generic-call branch and raised NameError.
+    "DELAY":         ("ts_delay",              1),
     "MEAN":          ("ts_mean",               1),
     "STD":           ("ts_std",                1),
     "SUM":           ("ts_sum",                1),
@@ -301,6 +305,11 @@ _SERIES_OPERATORS: dict[str, str] = {
     "LOG":  "np.log",
     "ABS":  "np.abs",
     "SIGN": "np.sign",
+    # 2026-12-22 ④-b: the `/` operator already emitted safe_div(), but a
+    # formula that spells it out (SAFE_DIV(a, b)) hit the generic-call branch
+    # and dies with NameError: SAFE_DIV.  Two-arg calls work here because the
+    # branch joins all arg vars: `_v3 = safe_div(_v1, _v2)`.
+    "SAFE_DIV": "safe_div",
 }
 
 # Wide-form operators (operate on date × symbol DataFrames — used here via
