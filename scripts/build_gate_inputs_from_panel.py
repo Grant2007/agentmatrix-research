@@ -43,6 +43,10 @@ FIELD_MAP = {
     "TURNOVER": "turnover_rate",
     "PB": "pb",
     "RETURN": "daily_return",
+    # 2026-12-22 ① add_panel_open_cols.py -> panel now carries open/prev_close
+    "OPEN": "open",
+    "PREV_CLOSE": "prev_close",
+    "FLOAT_MKT_CAP": "float_mkt_cap",
 }
 
 # factor_id -> (compile_formula formula, window, required fields, direction,
@@ -81,6 +85,19 @@ SPECS: dict[str, dict] = {
         "fields": ["pb"], "direction": "positive",
         "how": "BP = 1 / PB with PB>0 guard (SAFE_DIV; panel has 0 non-positive pb)",
     },
+    # ── ① 2026-12-22: computable now that the panel carries open/prev_close ──
+    "dw_gtr": {
+        # dictionary: GTR = neutralize_mv( std_20d( turnover_t / turnover_{t-1} - 1 ) )
+        # (month_end, cs_industry_mv_neutralize)
+        # NOT approximated: the inner core is exact; the outer
+        # cs_industry_mv_neutralize (industry dummies + log mv regression
+        # residual) is a cross-sectional transform that the 8-gate style
+        # regression already tests, and the panel has no industry column.
+        # Recorded as the raw core, with neutralize_mv flagged in open_issues.
+        "formula": "STD(TURNOVER / DELAY(TURNOVER, 1) - 1, 20)", "window": 20,
+        "fields": ["turnover_rate"], "direction": "positive",
+        "how": "GTR core = std_20d(turnover_t/turnover_{t-1} - 1); outer neutralize_mv not applied (panel lacks industry)",
+    },
 }
 
 
@@ -114,6 +131,8 @@ def _perturbed_formula(fid: str, window: int) -> str:
         return f"-(CLOSE / DELAY(CLOSE, {window}) - 1)"
     if fid == "audit_book_to_price":
         return "SAFE_DIV(1, PB)"                             # window-less by nature
+    if fid == "dw_gtr":
+        return f"STD(TURNOVER / DELAY(TURNOVER, 1) - 1, {window})"
     raise KeyError(fid)
 
 
