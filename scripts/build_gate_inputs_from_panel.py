@@ -47,6 +47,7 @@ FIELD_MAP = {
     "OPEN": "open",
     "PREV_CLOSE": "prev_close",
     "FLOAT_MKT_CAP": "float_mkt_cap",
+    "TOTAL_TURNOVER": "total_turnover",
 }
 
 # factor_id -> (compile_formula formula, window, required fields, direction,
@@ -98,6 +99,40 @@ SPECS: dict[str, dict] = {
         "fields": ["turnover_rate"], "direction": "positive",
         "how": "GTR core = std_20d(turnover_t/turnover_{t-1} - 1); outer neutralize_mv not applied (panel lacks industry)",
     },
+    # ── 2026-12-22 五期: the 6 computable cross-source gaps (catalog) ──────
+    # Same formulas as qfs factor_dict calc_expr, no proxies.
+    "amihud_20": {
+        "formula": "MEAN(ABS(RETURN) / TOTAL_TURNOVER, 20)", "window": 20,
+        "fields": ["daily_return", "total_turnover"], "direction": "positive",
+        "how": "AMIHUD_20 = mean_20d(|r_d| / total_turnover) (illiquidity)",
+    },
+    "turnover_20": {
+        "formula": "MEAN(TURNOVER, 20)", "window": 20,
+        "fields": ["turnover_rate"], "direction": "negative",
+        "how": "TURNOVER_20 = mean_20d(turnover_rate)",
+    },
+    "turnover_change": {
+        # dictionary: mean_20d(t) / mean_252d(t) - 1; the long leg is fixed at
+        # 252 by the definition, so only the short window is perturbed below.
+        "formula": "MEAN(TURNOVER, 20) / MEAN(TURNOVER, 252) - 1", "window": 20,
+        "fields": ["turnover_rate"], "direction": "negative",
+        "how": "TURNOVER_CHANGE = mean_20d/mean_252d - 1 (turnover expansion)",
+    },
+    "turnover_vol_60": {
+        "formula": "STD(TURNOVER, 60) / MEAN(TURNOVER, 60)", "window": 60,
+        "fields": ["turnover_rate"], "direction": "negative",
+        "how": "TURNOVER_VOL_60 = std_60d/mean_60d (turnover coefficient of variation)",
+    },
+    "nret_20": {
+        "formula": "MEAN(OPEN / PREV_CLOSE - 1, 20)", "window": 20,
+        "fields": ["open", "prev_close"], "direction": "negative",
+        "how": "NRET_20 = mean_20d(overnight return) = open/prev_close - 1",
+    },
+    "intraday_rev_20": {
+        "formula": "-MEAN(CLOSE / OPEN - 1, 20)", "window": 20,
+        "fields": ["close", "open"], "direction": "positive",
+        "how": "INTRADAY_REV_20 = -mean_20d(intraday return open->close)",
+    },
 }
 
 
@@ -133,6 +168,19 @@ def _perturbed_formula(fid: str, window: int) -> str:
         return "SAFE_DIV(1, PB)"                             # window-less by nature
     if fid == "dw_gtr":
         return f"STD(TURNOVER / DELAY(TURNOVER, 1) - 1, {window})"
+    # ── 五期 6 条缺口：只有窗口可动的地方动，定义里写死的腿（252）不动 ──
+    if fid == "amihud_20":
+        return f"MEAN(ABS(RETURN) / TOTAL_TURNOVER, {window})"
+    if fid == "turnover_20":
+        return f"MEAN(TURNOVER, {window})"
+    if fid == "turnover_change":
+        return f"MEAN(TURNOVER, {window}) / MEAN(TURNOVER, 252) - 1"
+    if fid == "turnover_vol_60":
+        return f"STD(TURNOVER, {window}) / MEAN(TURNOVER, {window})"
+    if fid == "nret_20":
+        return f"MEAN(OPEN / PREV_CLOSE - 1, {window})"
+    if fid == "intraday_rev_20":
+        return f"-MEAN(CLOSE / OPEN - 1, {window})"
     raise KeyError(fid)
 
 
