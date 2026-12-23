@@ -187,6 +187,21 @@ SPECS: dict[str, dict] = {
         "fields": ["daily_return", "index_return"], "direction": "positive",
         "how": "IVOL_60_MKT = std_60(OLS residual of stock return on CSI300 return) * sqrt(252)",
     },
+    # ── 2026-12-23 七期 C: 字典里已 in_panel 但从没进过八门的两条 (macd/kdj) ──
+    # 两条字典公式都是「多腿」的（MACD/SIGNAL/HIST、K/D/J），八门只能跑一条：
+    # 取最常用的振荡线，取值口径写在这里，避免以后又要猜。
+    "macd": {
+        "formula": "EMA(CLOSE, 12) - EMA(CLOSE, 26) - EMA(EMA(CLOSE, 12) - EMA(CLOSE, 26), 9)",
+        "window": 20,                    # 基准 = 12/26/9 的中位尺度，扰动时按比例缩放三条腿
+        "fields": ["close"], "direction": "positive",
+        "how": "MACD HIST = MACD - SIGNAL (柱状线；字典另列 MACD/SIGNAL 两条腿未单独跑)",
+    },
+    "kdj": {
+        "formula": "SMA((CLOSE - MIN(LOW, 9)) / (MAX(HIGH, 9) - MIN(LOW, 9)) * 100, 3, 1)",
+        "window": 9,                     # RSV 窗口；SMA(·,3,1) 是定义写死的递归平滑
+        "fields": ["close", "high", "low"], "direction": "positive",
+        "how": "KDJ 的 K 线（RSV 的 3 期递归平滑，即 SMA(RSV,3,1)；字典另列 D/J 未单独跑）",
+    },
 }
 
 
@@ -255,6 +270,17 @@ def _perturbed_formula(fid: str, window: int) -> str:
     if fid == "ivol_60_mkt":
         # both windows are the same 60d leg (regression window + residual std)
         return f"STD(RESIDUAL(RETURN, INDEX_RETURN, {window}), {window}) * 252 ^ 0.5"
+    # ── 七期 C: macd/kdj 2 条多腿因子的扰动 ──
+    if fid == "macd":
+        # 12/26/9 must scale together, otherwise the hist loses its meaning
+        fast = max(2, int(round(12 * window / 20)))
+        slow = max(fast + 1, int(round(26 * window / 20)))
+        sig = max(2, int(round(9 * window / 20)))
+        return (f"EMA(CLOSE, {fast}) - EMA(CLOSE, {slow})"
+                f" - EMA(EMA(CLOSE, {fast}) - EMA(CLOSE, {slow}), {sig})")
+    if fid == "kdj":
+        # RSV window moves; SMA(.,3,1) is fixed by the definition
+        return f"SMA((CLOSE - MIN(LOW, {window})) / (MAX(HIGH, {window}) - MIN(LOW, {window})) * 100, 3, 1)"
     raise KeyError(fid)
 
 

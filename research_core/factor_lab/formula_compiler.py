@@ -322,6 +322,8 @@ _SERIES_OPERATORS: dict[str, str] = {
 _WIDE_OPERATORS: dict[str, str] = {
     "SMA":      "sma",
     "WMA":      "wma",
+    # 2026-12-23 七期 C: EMA(x, n) — MACD needs EMA_12/26/9.
+    "EMA":      "ema",
     "REGBETA":  "rolling_regression_beta",
     # 2026-12-23 七期 B: rolling OLS residual (latest obs per window) — used by
     # IVOL_60_MKT, which was blocked on a missing index-return column.
@@ -519,6 +521,12 @@ class CodeGenerator:
                     self.statements.append(
                         f"{var} = _wma_long_panel(df.assign({var}={x_var}), \"{var}\", int({d_var}))"
                     )
+                elif func_name == "EMA":
+                    # EMA(x, n) — recursive, alpha = 2/(n+1)
+                    x_var, n_var = arg_vars[0], arg_vars[1]
+                    self.statements.append(
+                        f"{var} = _ema_long_panel(df.assign({var}={x_var}), \"{var}\", int({n_var}))"
+                    )
                 elif func_name == "REGBETA":
                     # REGBETA(y, x, d)
                     y_var, x_var, d_var = arg_vars[0], arg_vars[1], arg_vars[2]
@@ -586,6 +594,38 @@ def _wma_long_panel(
         )
 
     return df.groupby(code_col)[value_col].transform(_wma_apply)
+
+
+def _ema_long_panel(
+    df: pd.DataFrame, value_col: str, window: int, *, code_col: str = "code"
+) -> pd.Series:
+    """Recursive EMA for long-panel data: alpha = 2 / (n + 1), seeded by first value.
+
+    2026-12-23 七期 C: MACD needs EMA_12/EMA_26/EMA_9; KDJ needs SMA (already had).
+    Same seeding convention as `_sma_long_panel` so the two stay comparable.
+    """
+    alpha = 2.0 / (float(window) + 1.0)
+
+    def _ema(series: pd.Series) -> pd.Series:
+        values = series.to_numpy(dtype=float)
+        result = np.full(len(values), np.nan)
+        start = None
+        for i, v in enumerate(values):
+            if not np.isnan(v):
+                result[i] = v
+                start = i
+                break
+        if start is None:
+            return pd.Series(result, index=series.index)
+        for i in range(start + 1, len(values)):
+            result[i] = (
+                result[i - 1]
+                if np.isnan(values[i])
+                else alpha * values[i] + (1.0 - alpha) * result[i - 1]
+            )
+        return pd.Series(result, index=series.index)
+
+    return df.groupby(code_col)[value_col].transform(_ema)
 
 
 def _regbeta_long_panel(
@@ -721,6 +761,7 @@ def compile_formula(
         "SequenceSpec": SequenceSpec,
         "_sma_long_panel": _sma_long_panel,
         "_wma_long_panel": _wma_long_panel,
+        "_ema_long_panel": _ema_long_panel,
         "_regbeta_long_panel": _regbeta_long_panel,
         "_residual_long_panel": _residual_long_panel,
     }
