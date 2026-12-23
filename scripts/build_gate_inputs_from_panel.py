@@ -59,6 +59,9 @@ FIELD_MAP = {
     "VOLUME": "volume",
     # 2026-12-23 七期 F: quarterly gross margin (akshare 销售毛利率) -> inter_gm_turnover
     "GROSS_MARGIN": "gross_margin",
+    # 2026-12-24 十六期: quarterly ROE / net margin (akshare 业绩报表, PIT by 公告日)
+    "ROE": "roe",
+    "NP_MARGIN": "np_margin",
 }
 
 # factor_id -> (compile_formula formula, window, required fields, direction,
@@ -331,6 +334,20 @@ SPECS: dict[str, dict] = {
         "fields": ["daily_return"], "direction": "positive",
         "how": "月内日收益率标准差 → STD(RETURN, 21)（月 ≈ 21 交易日）",
     },
+    # ── 2026-12-24 十六期：mo_roe / mo_np_margin —— 面板补 roe、np_margin 两列后才可算 ──
+    # 字典「季度 ROE 均值 / 季度销售净利率，滞后一季度前向填充」。面板这两列已是按
+    # 公告日 PIT 的季度值前向填充，字典要的「滞后一季度」用 DELAY 表达：沿用
+    # delta_gross_margin 的换算约定（4 季度 ≈ 252 交易日 → 1 季度 ≈ 63 交易日）。
+    "mo_roe": {
+        "formula": "DELAY(ROE, 63)", "window": 63,
+        "fields": ["roe"], "direction": "positive",
+        "how": "季度 ROE 滞后一季度前向填充 → DELAY(ROE, 63)（季度值日频前向填充，1 季≈63 交易日）",
+    },
+    "mo_np_margin": {
+        "formula": "DELAY(NP_MARGIN, 63)", "window": 63,
+        "fields": ["np_margin"], "direction": "positive",
+        "how": "季度销售净利率滞后一季度前向填充 → DELAY(NP_MARGIN, 63)（1 季≈63 交易日）",
+    },
 }
 
 
@@ -445,6 +462,10 @@ def _perturbed_formula(fid: str, window: int) -> str:
         return f"CLOSE / DELAY(CLOSE, {window}) - 1"       # 窗口可动，收益腿不动
     if fid == "mo_volatility":
         return f"STD(RETURN, {window})"                    # 窗口可动
+    if fid == "mo_roe":
+        return f"DELAY(ROE, {window})"                     # 滞后季度窗口可动
+    if fid == "mo_np_margin":
+        return f"DELAY(NP_MARGIN, {window})"               # 滞后季度窗口可动
     raise KeyError(fid)
 
 
