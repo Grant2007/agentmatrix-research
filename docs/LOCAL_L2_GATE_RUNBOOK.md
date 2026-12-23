@@ -1,0 +1,101 @@
+# 本地 L2 八门运行手册（本机真值面板口径）
+
+> 适用范围：本机自带 `runtime/l2/validation_panel.parquet`（baostock + qlib `cn_data` 拼出的 A 股日频真值面板），
+> 用**常驻 CLI 入口**跑八门，不再依赖 ad-hoc runner。
+> 与 `docs/delivery/runbook_hermes.md` 的区别：那份是 115 服务器 / RQData 全景口径（13M 行），
+> 这份是本机 L2 口径（48 万行 / 27 列 / 1615 交易日 / 493 代码）。
+
+## 1. 两步跑完一批（常驻命令）
+
+```bash
+cd C:\QuantResearch\am-upstream
+PY="C:/QuantResearch/agentmatrix-research/.venv/Scripts/python.exe"
+
+# ① 从真值面板重建八门输入（候选清单 + 因子值长表 + sidecar）
+$PY scripts/build_gate_inputs_from_panel.py
+#    -> runtime/l2/gate_inputs/candidates.csv
+#       runtime/l2/gate_inputs/factor_values.parquet (+ .json sidecar)
+
+# ② 八门批量验证（正式判定）
+$PY -m research_core.factor_lab.cli validate-batch \
+  --candidates runtime/l2/gate_inputs/candidates.csv \
+  --config configs/validation_gates.yaml \
+  --panel-file runtime/l2/validation_panel.parquet \
+  --factor-file runtime/l2/gate_inputs/factor_values.parquet \
+  --segment oos \
+  --output-dir runtime/l2/batch_run_22
+#    -> batch_run_22/batch_summary.csv + batch_manifest.json
+#    逐因子明细仍在 data/factor_lab/validation_runs/<factor_id>/
+```
+
+退出码：`0` 全部跑完（`validated` 与 `rejected` 都是 0，**必须读 `status`**）；`3` 有因子报错但整批已跑完；`2` 输入契约错误。
+
+**统计口径只认 `batch_run_*/batch_summary.csv`**，不认终端打印。
+
+## 2. 结果怎么回到因子字典（qfs 侧）
+
+```bash
+cd C:\QuantResearch\qfs\factor-db
+$PY scripts/apply_gate_results.py --apply     # 取【最新】batch_run，写 gate_validation
+$PY scripts/pipeline.py                       # 或分步：score -> review_clean -> freeze -> export
+$PY scripts/review_triage.py                  # 不在 pipeline 内，必须手动重跑
+```
+
+- `apply_gate_results.py` 每次自动取**最新** `runtime/l2/batch_run*/batch_summary.csv`（按 mtime），旧批次目录保留。
+- 顺序硬约束：`apply_gate_results` 之后必须 `score → freeze → export`，否则导出读的是旧标签。
+- 字典里 `screening_status` 的**唯一真源是八门**：`validated` 且原为 `needs_human_review` → 升级 `qualified_candidate`；
+  `rejected` 且原为 `qualified_candidate` → 降级 `needs_human_review`（写理由）。
+- `gate_validation` 还记录**验证器实际用的方向**（见第 5 节）。
+
+## 3. 八门门槛（`configs/validation_gates.yaml`，不要随意改）
+
+| 顺序 | 门 | 阈值 |
+|---|---|---|
+| 1 | `coverage` | 日覆盖率 ≥ 0.95 |
+| 2 | `rank_ic` | \|mean\| ≥ 0.01 且 \|t\| ≥ 1.65 |
+| 3 | `oos_seal` | 样本外封存校验 |
+| 4 | `style_r2` | 风格 R² 均值 ≤ 0.80 |
+| 5 | `residual_ic` | retention ≥ 0.50（去风格后残差 IC 保真度） |
+| 6 | `cost_adjusted_return` | 净年化 > 0 |
+| 7 | `dd_vol_ratio` | ≤ 3.0 |
+| 8 | `parameter_perturbation` | 0.8× / 1.2× 窗口扰动仍过 |
+
+`ic_ir` 是**默认关闭**的可选门（`enabled: false`），打开会改变门数与顺序。
+
+## 4. 公式编译器算子注册表（新增算子必须四处齐改）
+
+三张表都在 `research_core/factor_lab/formula_compiler.py`，
+**新增一个算子要同时改**：实现函数 + 注册表 + 代码生成分支 + `globals` 绑定，
+并写一份合成面板单测（照 `tests/test_formula_compiler_ema.py` / `_zscore.py` / `_trend.py`）。
+
+| 表 | 个数 | 成员 |
+|---|---|---|
+| `_PANEL_OPERATORS`（截面 / 面板级） | 16 | `CORR COV DECAY_LINEAR DELAY DELTA INDNEUTRALIZE MAX MEAN MIN RANK SCALE STD SUM TS_RANK Z ZSCORE` |
+| `_SERIES_OPERATORS`（序列一元） | 4 | `ABS LOG SAFE_DIV SIGN` |
+| `_WIDE_OPERATORS`（滚动 / 宽表） | 7 | `EMA REGBETA RESIDUAL SMA TS_RSQ TS_SLOPE WMA` |
+
+`/` 自动翻 `safe_div`。`runbook_hermes.md` 第 3 节的因子值契约不变：扰动变体名 `<factor_id>|window=<w>`。
+
+## 5. 已锁定的取值口径（读者容易误解的地方）
+
+| 因子 | 取值 | 说明 |
+|---|---|---|
+| `macd` | **HIST（柱状线）** | `EMA(CLOSE,12)-EMA(CLOSE,26)` 再 9 期 EMA 的差；12/26/9 三个参数在扰动时要**同步缩放** |
+| `kdj` | **K 线** | `SMA((CLOSE-MIN(LOW,9))/(MAX(HIGH,9)-MIN(LOW,9))*100, 3, 1)`；RSV 窗口可变，`SMA(·,3,1)` 是定义写死 |
+| `EMA(x, n)` | alpha = 2/(n+1)，首个有效值播种 | 长面板实现 `_ema_long_panel` |
+| `TS_SLOPE(y, n)` / `TS_RSQ(y, n)` | 对 1..n 做滚动 OLS | `lex_trend_slope` / `lex_trend_strength` 用；R² ∈ [0,1] |
+| `RESIDUAL(y, x, w)` | 滚动 OLS 残差 | `IVOL_60_MKT = STD(RESIDUAL(daily_return, index_return, 60), 60) * 252 ^ 0.5` |
+
+**方向口径（重要）**：八门用的方向由 `deterministic_validation.py` 按**训练段 IC 符号**定
+（`direction = 1 if train_mean >= 0 else -1`）。字典 `direction` 与候选清单 `direction` 都不是真源；
+`gate_validation.direction_used` 记录真正用的符号，`direction_declared` 只在两者不一致时出现。
+
+## 6. 现状（2026-12-24，`batch_run_21`）
+
+- 门输入 **32 因子**，面板 **28 列**（含 `gross_margin` / `index_return` / `sue` / `eps_q`）。
+- 结论：**1 validated（`nret_20`）/ 31 rejected**，无 error、无 needs_human。
+- 字典 135 条：`83 rejected / 51 needs_human_review / 1 qualified_candidate`。
+- 失败主因：`cost_adjusted_return`、`residual_ic`；`style_r2` 次之。
+- 成本门定论（`factor-db/data/raw/gate_cost_diagnosis.md`）：**净 = 毛 − (252/stride)·turnover·round_trip**，
+  14 条成本失败里 12 条 gross ≤ 0 → **降换手救不了**。
+- `in_panel` 还剩 4 条未过八门：`dw_rpv` `dw_utd` `dw_momentum_volume_adjusted`（需分钟数据）、`hibor_6cebfdfe`（指数择时策略，非截面对齐）。
