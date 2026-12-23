@@ -23,8 +23,8 @@ $PY -m research_core.factor_lab.cli validate-batch \
   --panel-file runtime/l2/validation_panel.parquet \
   --factor-file runtime/l2/gate_inputs/factor_values.parquet \
   --segment oos \
-  --output-dir runtime/l2/batch_run_22
-#    -> batch_run_22/batch_summary.csv + batch_manifest.json
+  --output-dir runtime/l2/batch_run_24
+#    -> batch_run_24/batch_summary.csv + batch_manifest.json
 #    逐因子明细仍在 data/factor_lab/validation_runs/<factor_id>/
 ```
 
@@ -90,15 +90,16 @@ $PY scripts/review_triage.py                  # 不在 pipeline 内，必须手�
 （`direction = 1 if train_mean >= 0 else -1`）。字典 `direction` 与候选清单 `direction` 都不是真源；
 `gate_validation.direction_used` 记录真正用的符号，`direction_declared` 只在两者不一致时出现。
 
-## 6. 现状（2026-12-24，`batch_run_22`）
+## 6. 现状（2026-12-24，`batch_run_23`）
 
-- 门输入 **35 因子**，面板 **28 列**（含 `gross_margin` / `index_return` / `sue` / `eps_q`）。
-- 结论：**1 validated（`nret_20`）/ 34 rejected**，无 error、无 needs_human。
+- 门输入 **36 因子**，面板 **28 列**（含 `gross_margin` / `index_return` / `sue` / `eps_q`）。
+- 结论：**1 validated（`nret_20`）/ 35 rejected**，无 error、无 needs_human。
 - 字典 135 条：`83 rejected / 51 needs_human_review / 1 qualified_candidate`。
-- 失败门分布（35 条累计）：`cost_adjusted_return` 29、`residual_ic` 21、`rank_ic` 14、
-  `coverage` 4、`style_r2` 2、`dd_vol_ratio` 2、`parameter_perturbation` 2。
+- 失败门分布（36 条累计）：`cost_adjusted_return` 30、`residual_ic` 21、`rank_ic` 14、
+  `coverage` 5、`style_r2` 2、`dd_vol_ratio` 2、`parameter_perturbation` 2。
 - 成本门定论（`factor-db/data/raw/gate_cost_diagnosis.md`）：**净 = 毛 − (252/stride)·turnover·round_trip**，
   14 条成本失败里 12 条 gross ≤ 0 → **降换手救不了**。
 - `in_panel` 还剩 4 条未过八门：`dw_rpv` `dw_utd` `dw_momentum_volume_adjusted`（需分钟数据）、`hibor_6cebfdfe`（指数择时策略，非截面对齐）。
-- `std_in_panel` **39 条**：其中 35 条已过八门，另 4 条即上一行那 4 个
-  （`inter_max_strev` / `inter_mom_sue` 的字段登记补录后也已对齐，已过八门者全部 in_panel）。
+- `std_in_panel` **40 条**：其中 36 条已过八门，另 4 条即上一行那 4 个。
+- 期数进度：七期 C→F（EMA / TS_SLOPE+TS_RSQ / mo_turnover / gross_margin）、八期（direction_used）、
+  九期（剩余 3 条 lex_* 与 `delta_gross_margin` 入八门 + 字段登记补录）。

@@ -284,6 +284,14 @@ SPECS: dict[str, dict] = {
         "fields": ["gross_margin", "turnover_rate"], "direction": "positive",
         "how": "z_a × z_b 的等价写法：先乘积再截面 z；字典原文 z(gross_margin × turnover)",
     },
+    # ── 2026-12-24 九期: delta_gross_margin —— normalize 把 毛利率 改成 in_panel 后才可算 ──
+    # 字典 ΔGM = 毛利率_t − 毛利率_{t-4}（t−4 为 4 个季度）。面板 gross_margin 是按公告日
+    # PIT 的季度值前向填充（实测同一代码 ~93 天才变一次），故 4 季度 ≈ 252 交易日。
+    "delta_gross_margin": {
+        "formula": "GROSS_MARGIN - DELAY(GROSS_MARGIN, 252)", "window": 252,
+        "fields": ["gross_margin"], "direction": "positive",
+        "how": "ΔGM = 毛利率_t − 毛利率_{t-4}（4 季度）；季度值日频前向填充 → 252 交易日近似",
+    },
 }
 
 
@@ -390,6 +398,8 @@ def _perturbed_formula(fid: str, window: int) -> str:
         return f"MEAN(TURNOVER, {window})"
     if fid == "inter_gm_turnover":
         return "ZSCORE(GROSS_MARGIN * TURNOVER)"            # window-less: z is cross-sectional
+    if fid == "delta_gross_margin":
+        return f"GROSS_MARGIN - DELAY(GROSS_MARGIN, {window})"
     raise KeyError(fid)
 
 
