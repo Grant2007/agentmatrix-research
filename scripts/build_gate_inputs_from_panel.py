@@ -184,6 +184,15 @@ SPECS: dict[str, dict] = {
         "fields": ["high", "low", "open", "close", "prev_close"], "direction": "negative",
         "how": "KPLUS_20 = mean_20d(PLUS - NRet) (shadow vs overnight gap)",
     },
+    # ── 2026-12-24 十期: dw_candle_five_price_proxy 与 kplus_20 是**同一表达式两种写法** ──
+    # （它用 C_t/H_t/L_t 记号 → normalize 之前认不出字段；登记记号后 std_fields 补齐）。
+    # 故意照同样口径再跑一遍：八门应给出与 kplus_20 相同的结论，等于用验证器确认「疑似重复」。
+    "dw_candle_five_price_proxy": {
+        "formula": "MEAN((2 * CLOSE - HIGH - LOW) / PREV_CLOSE - (OPEN / PREV_CLOSE - 1), 20)",
+        "window": 20,
+        "fields": ["high", "low", "open", "close", "prev_close"], "direction": "negative",
+        "how": "KPLUS 月度因子 = neutralize_mv(mean_20d(KPLUS))；与 kplus_20 同式（去中性化差异）",
+    },
     # ── 2026-12-23 七期 B: market-model idiosyncratic vol (index_return now in panel) ──
     "ivol_60_mkt": {
         "formula": "STD(RESIDUAL(RETURN, INDEX_RETURN, 60), 60) * 252 ^ 0.5",
@@ -378,6 +387,8 @@ def _perturbed_formula(fid: str, window: int) -> str:
     if fid == "plus_20":
         return f"MEAN((2 * CLOSE - HIGH - LOW) / PREV_CLOSE, {window})"
     if fid == "kplus_20":
+        return f"MEAN((2 * CLOSE - HIGH - LOW) / PREV_CLOSE - (OPEN / PREV_CLOSE - 1), {window})"
+    if fid == "dw_candle_five_price_proxy":
         return f"MEAN((2 * CLOSE - HIGH - LOW) / PREV_CLOSE - (OPEN / PREV_CLOSE - 1), {window})"
     if fid == "ivol_60_mkt":
         # both windows are the same 60d leg (regression window + residual std)

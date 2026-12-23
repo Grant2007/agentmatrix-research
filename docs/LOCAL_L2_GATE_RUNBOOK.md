@@ -90,19 +90,20 @@ $PY scripts/review_triage.py                  # 不在 pipeline 内，必须手�
 （`direction = 1 if train_mean >= 0 else -1`）。字典 `direction` 与候选清单 `direction` 都不是真源；
 `gate_validation.direction_used` 记录真正用的符号，`direction_declared` 只在两者不一致时出现。
 
-## 6. 现状（2026-12-24，`batch_run_24`）
+## 6. 现状（2026-12-24，`batch_run_25`）
 
-- 门输入 **40 因子**，面板 **28 列**（含 `gross_margin` / `index_return` / `sue` / `eps_q`）。
-- 结论：**1 validated（`nret_20`）/ 39 rejected**，无 error、无 needs_human。
+- 门输入 **41 因子**，面板 **28 列**（含 `gross_margin` / `index_return` / `sue` / `eps_q`）。
+- 结论：**1 validated（`nret_20`）/ 40 rejected**，无 error、无 needs_human。
 - 字典 135 条：`83 rejected / 51 needs_human_review / 1 qualified_candidate`。
-- 失败门分布（40 条累计）：`cost_adjusted_return` 34、`residual_ic` 24、`rank_ic` 16、
-  `coverage` 6、`style_r2` 3、`dd_vol_ratio` 2、`parameter_perturbation` 2。
+- 失败门分布（41 条累计）：`cost_adjusted_return` 35、`residual_ic` 24、`rank_ic` 17、
+  `coverage` 6、`style_r2` 3、`parameter_perturbation` 3、`dd_vol_ratio` 2。
 - 成本门定论（`factor-db/data/raw/gate_cost_diagnosis.md`，该报告基于 `batch_run_20` 的 31 条：
   成本失败 14 条里 12 条 gross ≤ 0）：**净 = 毛 − (252/stride)·turnover·round_trip** → **降换手救不了**。
 - `in_panel` 还剩 4 条未过八门：`dw_rpv` `dw_utd` `dw_momentum_volume_adjusted`（需分钟数据）、`hibor_6cebfdfe`（指数择时策略，非截面对齐）。
-- `std_in_panel` **44 条** = 40 条已过八门 + 上面那 4 条（`mo_return` / `mo_mom_3m` / `mo_mom_6m` / `mo_mom_12m`
-  已在 `batch_run_24` 补齐；月频 ≈ 21 交易日/月折算）。
-- `std_status` **88 ok / 8 partial / 4 unmapped / 35 placeholder**。
+- `std_in_panel` **45 条** = 41 条已过八门 + 上面那 4 条（`mo_return` / `mo_mom_3m` / `mo_mom_6m` / `mo_mom_12m`
+  已在 `batch_run_24` 补齐，月频 ≈ 21 交易日/月折算；`dw_candle_five_price_proxy` 在 `batch_run_25` 补齐）。
+- `std_status` **88 ok / 9 partial / 3 unmapped / 35 placeholder**。
 - 期数进度：七期 C→F（EMA / TS_SLOPE+TS_RSQ / mo_turnover / gross_margin）、八期（direction_used）、
   九期（剩余 3 条 lex_* 与 `delta_gross_margin` 入八门 + 字段登记补录 + `MANUAL_FIELDS` 覆盖表 +
-  4 条 `mo_*` 短语映射与入八门）。
+  4 条 `mo_*` 短语映射与入八门）、十期（`C_t/H_t/L_t/O_t/C_{t-1}` 记号入字段表 →
+  `dw_candle_five_price_proxy` 八门实测与 `kplus_20` 逐项同值 ⇒ 重复得到验证器确认）。
