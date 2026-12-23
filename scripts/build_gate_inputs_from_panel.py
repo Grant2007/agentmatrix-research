@@ -50,6 +50,9 @@ FIELD_MAP = {
     "TOTAL_TURNOVER": "total_turnover",
     # 2026-12-22 六期 A: quarterly standardized earnings surprise (akshare EPS)
     "SUE": "sue",
+    # 2026-12-23 七期: high/low (4 条 K 线微结构因子)
+    "HIGH": "high",
+    "LOW": "low",
 }
 
 # factor_id -> (compile_formula formula, window, required fields, direction,
@@ -152,6 +155,29 @@ SPECS: dict[str, dict] = {
         "fields": ["close", "sue"], "direction": "positive",
         "how": "INTER_MOM_SUE = cs_zscore(mom_12_1 * SUE); legs expanded inline",
     },
+    # ── 2026-12-23 七期: the 4 K-line microstructure gaps (high/low now in panel) ──
+    # Directions follow the sign of the catalog's self-reported reproduction IC.
+    "amplitude_20": {
+        "formula": "MEAN((HIGH - LOW) / PREV_CLOSE, 20)", "window": 20,
+        "fields": ["high", "low", "prev_close"], "direction": "positive",
+        "how": "AMPLITUDE_20 = mean_20d((high-low)/prev_close) (intraday range width)",
+    },
+    "shadow_ratio_20": {
+        "formula": "MEAN((CLOSE - LOW) / (HIGH - LOW), 20)", "window": 20,
+        "fields": ["high", "low", "close"], "direction": "positive",
+        "how": "SHADOW_RATIO_20 = mean_20d((close-low)/(high-low)) (close position in range)",
+    },
+    "plus_20": {
+        "formula": "MEAN((2 * CLOSE - HIGH - LOW) / PREV_CLOSE, 20)", "window": 20,
+        "fields": ["high", "low", "close", "prev_close"], "direction": "positive",
+        "how": "PLUS_20 = mean_20d((2*close-high-low)/prev_close) (lower minus upper shadow)",
+    },
+    "kplus_20": {
+        "formula": "MEAN((2 * CLOSE - HIGH - LOW) / PREV_CLOSE - (OPEN / PREV_CLOSE - 1), 20)",
+        "window": 20,
+        "fields": ["high", "low", "open", "close", "prev_close"], "direction": "negative",
+        "how": "KPLUS_20 = mean_20d(PLUS - NRet) (shadow vs overnight gap)",
+    },
 }
 
 
@@ -208,6 +234,15 @@ def _perturbed_formula(fid: str, window: int) -> str:
         # SUE is quarterly and window-less -> untouched
         short = max(1, int(round(21 * window / 252)))
         return f"ZSCORE((DELAY(CLOSE, {short}) / DELAY(CLOSE, {window}) - 1) * SUE)"
+    # ── 七期 4 条 K 线微结构：只有 20 日窗口可动 ──
+    if fid == "amplitude_20":
+        return f"MEAN((HIGH - LOW) / PREV_CLOSE, {window})"
+    if fid == "shadow_ratio_20":
+        return f"MEAN((CLOSE - LOW) / (HIGH - LOW), {window})"
+    if fid == "plus_20":
+        return f"MEAN((2 * CLOSE - HIGH - LOW) / PREV_CLOSE, {window})"
+    if fid == "kplus_20":
+        return f"MEAN((2 * CLOSE - HIGH - LOW) / PREV_CLOSE - (OPEN / PREV_CLOSE - 1), {window})"
     raise KeyError(fid)
 
 
