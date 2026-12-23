@@ -62,6 +62,10 @@ FIELD_MAP = {
     # 2026-12-24 十六期: quarterly ROE / net margin (akshare 业绩报表, PIT by 公告日)
     "ROE": "roe",
     "NP_MARGIN": "np_margin",
+    # 2026-12-24 十七期: panel only carries TTM quotes (pe_ttm/ps_ttm/pcf_ttm)
+    "PE_TTM": "pe_ttm",
+    "PS_TTM": "ps_ttm",
+    "PCF_TTM": "pcf_ttm",
 }
 
 # factor_id -> (compile_formula formula, window, required fields, direction,
@@ -348,6 +352,24 @@ SPECS: dict[str, dict] = {
         "fields": ["np_margin"], "direction": "positive",
         "how": "季度销售净利率滞后一季度前向填充 → DELAY(NP_MARGIN, 63)（1 季≈63 交易日）",
     },
+    # ── 2026-12-24 十七期：mo_pe / mo_ps / mo_pcf —— 字典静态估值，面板只有 TTM 报价 ──
+    # 口径同 mo_pb（「月度均值」→ 20 交易日滚动均值）。字典写 P/E、P/S、P/CF（未标 TTM），
+    # 面板仅有 pe_ttm / ps_ttm / pcf_ttm，按 TTM 口径代算；已在 factor_dict 的 open_issues 记明。
+    "mo_pe": {
+        "formula": "MEAN(PE_TTM, 20)", "window": 20,
+        "fields": ["pe_ttm"], "direction": "positive",
+        "how": "P/E 月度均值 → MEAN(pe_ttm, 20)；面板无静态 pe，用 TTM 口径（同 mo_pb 的 20 日窗口约定）",
+    },
+    "mo_ps": {
+        "formula": "MEAN(PS_TTM, 20)", "window": 20,
+        "fields": ["ps_ttm"], "direction": "positive",
+        "how": "P/S 月度均值 → MEAN(ps_ttm, 20)；面板无静态 ps，用 TTM 口径",
+    },
+    "mo_pcf": {
+        "formula": "MEAN(PCF_TTM, 20)", "window": 20,
+        "fields": ["pcf_ttm"], "direction": "positive",
+        "how": "P/CF 月度均值 → MEAN(pcf_ttm, 20)；面板无静态 pcf，用 TTM 口径",
+    },
 }
 
 
@@ -466,6 +488,12 @@ def _perturbed_formula(fid: str, window: int) -> str:
         return f"DELAY(ROE, {window})"                     # 滞后季度窗口可动
     if fid == "mo_np_margin":
         return f"DELAY(NP_MARGIN, {window})"               # 滞后季度窗口可动
+    if fid == "mo_pe":
+        return f"MEAN(PE_TTM, {window})"                   # 窗口可动
+    if fid == "mo_ps":
+        return f"MEAN(PS_TTM, {window})"
+    if fid == "mo_pcf":
+        return f"MEAN(PCF_TTM, {window})"
     raise KeyError(fid)
 
 
