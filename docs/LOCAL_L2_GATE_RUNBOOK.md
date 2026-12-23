@@ -94,7 +94,9 @@ $PY scripts/review_triage.py                  # 不在 pipeline 内，必须手�
 
 - 门输入 **42 因子**，面板 **28 列**（含 `gross_margin` / `index_return` / `sue` / `eps_q`）。
 - 结论：**1 validated（`nret_20`）/ 41 rejected**，无 error、无 needs_human。
-- 字典 135 条：`83 rejected / 51 needs_human_review / 1 qualified_candidate`。
+- 字典 135 条：`83 rejected / 48 needs_human_review / 3 reference_only / 1 qualified_candidate`。
+  （`reference_only` 3 条 = 八门实证的重复副本，见下「重复」一节；`dict_tier` 不变量仍是
+  rejected→dictionary_only，其余 candidate。）
 - 失败门分布（42 条累计）：`cost_adjusted_return` 36、`residual_ic` 25、`rank_ic` 17、
   `coverage` 6、`style_r2` 3、`parameter_perturbation` 3、`dd_vol_ratio` 2。
 - 成本门定论（`factor-db/data/raw/gate_cost_diagnosis.md`，该报告基于 `batch_run_20` 的 31 条：
@@ -103,13 +105,17 @@ $PY scripts/review_triage.py                  # 不在 pipeline 内，必须手�
 - `std_in_panel` **46 条** = 42 条已过八门 + 上面那 4 条（`mo_return` / `mo_mom_3m` / `mo_mom_6m` / `mo_mom_12m`
   已在 `batch_run_24` 补齐，月频 ≈ 21 交易日/月折算；`dw_candle_five_price_proxy` 在 `batch_run_25`、
   `mo_volatility`（`STD(RETURN, 21)`，按月 ≈ 21 交易日取月内日收益标准差）在 `batch_run_26` 补齐）。
-- 重复已由验证器实证（`factor-db/scripts/gate_duplicate_scan.py` → `data/raw/gate_duplicate_scan.md`）：
-  41 条里 **3 组 6 条**指标向量逐位同值 —— `dw_candle_five_price_proxy`↔`kplus_20`、
-  `mo_return`↔`reversal_1m`、`mo_turnover`↔`turnover_20`。
+- 重复已由验证器实证并**落库**（`factor-db/scripts/gate_duplicate_scan.py` → `data/raw/gate_duplicate_scan.md`）：
+  42 条里 **3 组 6 条**指标向量逐位同值。脚本 `--apply`（流水线 `dup_scan` 步）自动选正本 3 条、
+  副本 3 条写 `duplicate_of` + `duplicate_of_evidence` + `screening_status=reference_only`（留档不入策略池）：
+  `dw_candle_five_price_proxy`→`kplus_20`、`mo_return`→`reversal_1m`、`mo_turnover`→`turnover_20`。
+  选正本规则（确定性）：字典声明方向与验证器 `direction_used` 一致优先 → `score_final` 高 → 名字序；
+  正本一个字段不动，只动副本；幂等（重跑 `applied=0`）。
 - `std_status` **88 ok / 9 partial / 3 unmapped / 35 placeholder**。
-- `review_queue` open **45** 行（累计结案 206，规则 4 类：已定案 / 理由过时 / 疑似重复被否证 / 待补实证已兑现）。
+- `review_queue` open **40** 行 / 总 251（累计结案 211，规则 4 类：已定案 / 理由过时 / 疑似重复被否证 / 待补实证已兑现）。
 - 期数进度：七期 C→F（EMA / TS_SLOPE+TS_RSQ / mo_turnover / gross_margin）、八期（direction_used）、
   九期（剩余 3 条 lex_* 与 `delta_gross_margin` 入八门 + 字段登记补录 + `MANUAL_FIELDS` 覆盖表 +
   4 条 `mo_*` 短语映射与入八门）、十期（`C_t/H_t/L_t/O_t/C_{t-1}` 记号入字段表 →
   `dw_candle_five_price_proxy` 八门实测与 `kplus_20` 逐项同值 ⇒ 重复得到验证器确认）、
-  十一期（`gate_duplicate_scan` 常驻化 + 接入流水线）、十二→十四期（`review_queue` 规则 3/4 与报告口径修正）。
+  十一期（`gate_duplicate_scan` 常驻化 + 接入流水线）、十二→十四期（`review_queue` 规则 3/4 与报告口径修正）、
+  十五期（`dup_scan --apply`：3 组重复落库 = 3 条 `reference_only` + `duplicate_of`；open 43→40）。
