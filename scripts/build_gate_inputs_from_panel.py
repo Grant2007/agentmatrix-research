@@ -53,6 +53,8 @@ FIELD_MAP = {
     # 2026-12-23 七期: high/low (4 条 K 线微结构因子)
     "HIGH": "high",
     "LOW": "low",
+    # 2026-12-23 七期 B: index_return (CSI 300) -> IVOL_60_MKT
+    "INDEX_RETURN": "index_return",
 }
 
 # factor_id -> (compile_formula formula, window, required fields, direction,
@@ -178,6 +180,13 @@ SPECS: dict[str, dict] = {
         "fields": ["high", "low", "open", "close", "prev_close"], "direction": "negative",
         "how": "KPLUS_20 = mean_20d(PLUS - NRet) (shadow vs overnight gap)",
     },
+    # ── 2026-12-23 七期 B: market-model idiosyncratic vol (index_return now in panel) ──
+    "ivol_60_mkt": {
+        "formula": "STD(RESIDUAL(RETURN, INDEX_RETURN, 60), 60) * 252 ^ 0.5",
+        "window": 60,
+        "fields": ["daily_return", "index_return"], "direction": "positive",
+        "how": "IVOL_60_MKT = std_60(OLS residual of stock return on CSI300 return) * sqrt(252)",
+    },
 }
 
 
@@ -243,6 +252,9 @@ def _perturbed_formula(fid: str, window: int) -> str:
         return f"MEAN((2 * CLOSE - HIGH - LOW) / PREV_CLOSE, {window})"
     if fid == "kplus_20":
         return f"MEAN((2 * CLOSE - HIGH - LOW) / PREV_CLOSE - (OPEN / PREV_CLOSE - 1), {window})"
+    if fid == "ivol_60_mkt":
+        # both windows are the same 60d leg (regression window + residual std)
+        return f"STD(RESIDUAL(RETURN, INDEX_RETURN, {window}), {window}) * 252 ^ 0.5"
     raise KeyError(fid)
 
 

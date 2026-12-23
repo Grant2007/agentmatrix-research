@@ -323,6 +323,9 @@ _WIDE_OPERATORS: dict[str, str] = {
     "SMA":      "sma",
     "WMA":      "wma",
     "REGBETA":  "rolling_regression_beta",
+    # 2026-12-23 七期 B: rolling OLS residual (latest obs per window) — used by
+    # IVOL_60_MKT, which was blocked on a missing index-return column.
+    "RESIDUAL": "rolling_regression_residual",
 }
 
 
@@ -522,6 +525,12 @@ class CodeGenerator:
                     self.statements.append(
                         f"{var} = _regbeta_long_panel(df.assign({var}__y={y_var}, {var}__x={x_var}), \"{var}__y\", \"{var}__x\", int({d_var}))"
                     )
+                elif func_name == "RESIDUAL":
+                    # RESIDUAL(y, x, d) — same shape as REGBETA, returns the residual
+                    y_var, x_var, d_var = arg_vars[0], arg_vars[1], arg_vars[2]
+                    self.statements.append(
+                        f"{var} = _residual_long_panel(df.assign({var}__y={y_var}, {var}__x={x_var}), \"{var}__y\", \"{var}__x\", int({d_var}))"
+                    )
                 return var
 
             # Fallback: treat as a generic call
@@ -610,6 +619,36 @@ def _regbeta_long_panel(
     return df.groupby(code_col)[y_col].transform(_beta)
 
 
+def _residual_long_panel(
+    df: pd.DataFrame,
+    y_col: str,
+    x_col: str,
+    window: int,
+    *,
+    code_col: str = "code",
+) -> pd.Series:
+    """Rolling OLS residual (with intercept) of y on x, latest obs of each window."""
+    def _resid(series: pd.Series) -> pd.Series:
+        y_vals = df.loc[series.index, y_col].to_numpy(dtype=float)
+        x_vals = df.loc[series.index, x_col].to_numpy(dtype=float)
+        result = np.full(len(series), np.nan)
+        for i in range(window - 1, len(series)):
+            yw = y_vals[i - window + 1 : i + 1]
+            xw = x_vals[i - window + 1 : i + 1]
+            valid = np.isfinite(yw) & np.isfinite(xw)
+            if valid.sum() < 3:
+                continue
+            xm, ym = xw[valid].mean(), yw[valid].mean()
+            den = ((xw[valid] - xm) ** 2).sum()
+            if den == 0 or not np.isfinite(y_vals[i]) or not np.isfinite(x_vals[i]):
+                continue
+            beta = ((xw[valid] - xm) * (yw[valid] - ym)).sum() / den
+            result[i] = y_vals[i] - (ym - beta * xm) - beta * x_vals[i]
+        return pd.Series(result, index=series.index)
+
+    return df.groupby(code_col)[y_col].transform(_resid)
+
+
 # ── Public API ──────────────────────────────────────────────────────────
 
 def compile_formula(
@@ -683,6 +722,7 @@ def compile_formula(
         "_sma_long_panel": _sma_long_panel,
         "_wma_long_panel": _wma_long_panel,
         "_regbeta_long_panel": _regbeta_long_panel,
+        "_residual_long_panel": _residual_long_panel,
     }
 
     code = compile(source, f"<{alpha_name}>", "exec")
