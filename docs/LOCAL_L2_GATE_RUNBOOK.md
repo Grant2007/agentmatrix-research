@@ -90,12 +90,15 @@ $PY scripts/review_triage.py                  # 不在 pipeline 内，必须手�
 （`direction = 1 if train_mean >= 0 else -1`）。字典 `direction` 与候选清单 `direction` 都不是真源；
 `gate_validation.direction_used` 记录真正用的符号，`direction_declared` 只在两者不一致时出现。
 
-## 6. 现状（2026-12-24，`batch_run_21`）
+## 6. 现状（2026-12-24，`batch_run_22`）
 
-- 门输入 **32 因子**，面板 **28 列**（含 `gross_margin` / `index_return` / `sue` / `eps_q`）。
-- 结论：**1 validated（`nret_20`）/ 31 rejected**，无 error、无 needs_human。
+- 门输入 **35 因子**，面板 **28 列**（含 `gross_margin` / `index_return` / `sue` / `eps_q`）。
+- 结论：**1 validated（`nret_20`）/ 34 rejected**，无 error、无 needs_human。
 - 字典 135 条：`83 rejected / 51 needs_human_review / 1 qualified_candidate`。
-- 失败主因：`cost_adjusted_return`、`residual_ic`；`style_r2` 次之。
+- 失败门分布（35 条累计）：`cost_adjusted_return` 29、`residual_ic` 21、`rank_ic` 14、
+  `coverage` 4、`style_r2` 2、`dd_vol_ratio` 2、`parameter_perturbation` 2。
 - 成本门定论（`factor-db/data/raw/gate_cost_diagnosis.md`）：**净 = 毛 − (252/stride)·turnover·round_trip**，
   14 条成本失败里 12 条 gross ≤ 0 → **降换手救不了**。
 - `in_panel` 还剩 4 条未过八门：`dw_rpv` `dw_utd` `dw_momentum_volume_adjusted`（需分钟数据）、`hibor_6cebfdfe`（指数择时策略，非截面对齐）。
+- `std_in_panel` **39 条**：其中 35 条已过八门，另 4 条即上一行那 4 个
+  （`inter_max_strev` / `inter_mom_sue` 的字段登记补录后也已对齐，已过八门者全部 in_panel）。
