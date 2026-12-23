@@ -55,6 +55,8 @@ FIELD_MAP = {
     "LOW": "low",
     # 2026-12-23 七期 B: index_return (CSI 300) -> IVOL_60_MKT
     "INDEX_RETURN": "index_return",
+    # 2026-12-23 七期 D: LEXICON descriptors need volume
+    "VOLUME": "volume",
 }
 
 # factor_id -> (compile_formula formula, window, required fields, direction,
@@ -202,6 +204,50 @@ SPECS: dict[str, dict] = {
         "fields": ["close", "high", "low"], "direction": "positive",
         "how": "KDJ 的 K 线（RSV 的 3 期递归平滑，即 SMA(RSV,3,1)；字典另列 D/J 未单独跑）",
     },
+    # ── 2026-12-23 七期 D: LEXICON 描述符 8 条（in_panel 但从没进过八门）──
+    # 字典允许 h∈{5,10,20,30,60}（一条 dict 记录 = 5 个窗口的变体），八门只能跑一条：
+    # 统一取 h=20（与既有 momentum_12_1 / turnover_20 一族的基准窗口一致）。
+    "lex_momentum": {
+        "formula": "DELAY(CLOSE, 20) / CLOSE - 1", "window": 20,
+        "fields": ["close"], "direction": "positive",
+        "how": "ROC_h = Ref(close,h)/close - 1，h=20（字典 h∈{5,10,20,30,60}）",
+    },
+    "lex_realized_vol": {
+        "formula": "STD(CLOSE, 20) / CLOSE", "window": 20,
+        "fields": ["close"], "direction": "positive",
+        "how": "STD_h = std(close,h)/close，h=20",
+    },
+    "lex_trend_slope": {
+        "formula": "TS_SLOPE(CLOSE, 20) / CLOSE", "window": 20,
+        "fields": ["close"], "direction": "positive",
+        "how": "BETA_h = slope(close_t ~ t, h)/close，h=20（新算子 TS_SLOPE）",
+    },
+    "lex_trend_strength": {
+        "formula": "TS_RSQ(CLOSE, 20)", "window": 20,
+        "fields": ["close"], "direction": "positive",
+        "how": "RSQR_h = R²(close ~ t) over h，h=20（新算子 TS_RSQ）",
+    },
+    "lex_range_position": {
+        "formula": "(CLOSE - MIN(LOW, 20)) / (MAX(HIGH, 20) - MIN(LOW, 20))", "window": 20,
+        "fields": ["close", "high", "low"], "direction": "positive",
+        "how": "RSV_h = (close - min(low,h)) / (max(high,h) - min(low,h))，h=20",
+    },
+    "lex_return_balance": {
+        # sum(gains) - sum(losses) == sum(all deltas) identically -> no elementwise MAX
+        "formula": "SUM(DELTA(CLOSE, 1), 20) / SUM(ABS(DELTA(CLOSE, 1)), 20)", "window": 20,
+        "fields": ["close"], "direction": "positive",
+        "how": "SUMD_h = (sum(gains)-sum(losses))/sum(|Δclose|) 化简为 sum(Δ)/sum(|Δ|)，h=20",
+    },
+    "lex_relative_volume": {
+        "formula": "MEAN(VOLUME, 20) / VOLUME", "window": 20,
+        "fields": ["volume"], "direction": "positive",
+        "how": "VMA_h = mean(volume,h)/volume，h=20",
+    },
+    "lex_volume_variability": {
+        "formula": "STD(VOLUME, 20) / VOLUME", "window": 20,
+        "fields": ["volume"], "direction": "positive",
+        "how": "VSTD_h = std(volume,h)/volume，h=20",
+    },
 }
 
 
@@ -281,6 +327,23 @@ def _perturbed_formula(fid: str, window: int) -> str:
     if fid == "kdj":
         # RSV window moves; SMA(.,3,1) is fixed by the definition
         return f"SMA((CLOSE - MIN(LOW, {window})) / (MAX(HIGH, {window}) - MIN(LOW, {window})) * 100, 3, 1)"
+    # ── 七期 D: lex_* 8 条 —— h 就是唯一的窗口参数 ──
+    if fid == "lex_momentum":
+        return f"DELAY(CLOSE, {window}) / CLOSE - 1"
+    if fid == "lex_realized_vol":
+        return f"STD(CLOSE, {window}) / CLOSE"
+    if fid == "lex_trend_slope":
+        return f"TS_SLOPE(CLOSE, {window}) / CLOSE"
+    if fid == "lex_trend_strength":
+        return f"TS_RSQ(CLOSE, {window})"
+    if fid == "lex_range_position":
+        return f"(CLOSE - MIN(LOW, {window})) / (MAX(HIGH, {window}) - MIN(LOW, {window}))"
+    if fid == "lex_return_balance":
+        return f"SUM(DELTA(CLOSE, 1), {window}) / SUM(ABS(DELTA(CLOSE, 1)), {window})"
+    if fid == "lex_relative_volume":
+        return f"MEAN(VOLUME, {window}) / VOLUME"
+    if fid == "lex_volume_variability":
+        return f"STD(VOLUME, {window}) / VOLUME"
     raise KeyError(fid)
 
 

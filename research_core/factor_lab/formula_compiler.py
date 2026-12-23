@@ -324,6 +324,9 @@ _WIDE_OPERATORS: dict[str, str] = {
     "WMA":      "wma",
     # 2026-12-23 七期 C: EMA(x, n) — MACD needs EMA_12/26/9.
     "EMA":      "ema",
+    # 2026-12-23 七期 D: rolling trend slope / R² — lex_trend_slope, lex_trend_strength.
+    "TS_SLOPE": "ts_slope",
+    "TS_RSQ":   "ts_rsq",
     "REGBETA":  "rolling_regression_beta",
     # 2026-12-23 七期 B: rolling OLS residual (latest obs per window) — used by
     # IVOL_60_MKT, which was blocked on a missing index-return column.
@@ -527,6 +530,13 @@ class CodeGenerator:
                     self.statements.append(
                         f"{var} = _ema_long_panel(df.assign({var}={x_var}), \"{var}\", int({n_var}))"
                     )
+                elif func_name in ("TS_SLOPE", "TS_RSQ"):
+                    # TS_SLOPE(x, n) / TS_RSQ(x, n) — rolling trend over 1..n
+                    x_var, n_var = arg_vars[0], arg_vars[1]
+                    helper = "_ts_slope_long_panel" if func_name == "TS_SLOPE" else "_ts_rsq_long_panel"
+                    self.statements.append(
+                        f"{var} = {helper}(df.assign({var}={x_var}), \"{var}\", int({n_var}))"
+                    )
                 elif func_name == "REGBETA":
                     # REGBETA(y, x, d)
                     y_var, x_var, d_var = arg_vars[0], arg_vars[1], arg_vars[2]
@@ -626,6 +636,52 @@ def _ema_long_panel(
         return pd.Series(result, index=series.index)
 
     return df.groupby(code_col)[value_col].transform(_ema)
+
+
+def _ts_slope_long_panel(
+    df: pd.DataFrame, value_col: str, window: int, *, code_col: str = "code"
+) -> pd.Series:
+    """Rolling OLS slope of value on 1..window (long-panel).
+
+    2026-12-23 七期 D: lex_trend_slope = slope(close ~ t, h)/close.  REGBETA's
+    SEQUENCE path cannot take a window through the formula compiler, so the unary
+    form gets its own operator.
+    """
+    x = np.arange(1.0, window + 1.0)
+    xc = x - x.mean()
+    denom = float(np.dot(xc, xc))
+
+    def _slope(values: np.ndarray) -> float:
+        if np.isnan(values).any():
+            return np.nan
+        return float(np.dot(values - values.mean(), xc) / denom)
+
+    return df.groupby(code_col)[value_col].transform(
+        lambda s: s.rolling(window, min_periods=window).apply(_slope, raw=True)
+    )
+
+
+def _ts_rsq_long_panel(
+    df: pd.DataFrame, value_col: str, window: int, *, code_col: str = "code"
+) -> pd.Series:
+    """Rolling R² of the same trend (lex_trend_strength, h=20)."""
+    x = np.arange(1.0, window + 1.0)
+    xc = x - x.mean()
+    denom = float(np.dot(xc, xc))
+
+    def _rsq(values: np.ndarray) -> float:
+        if np.isnan(values).any():
+            return np.nan
+        yc = values - values.mean()
+        ss_tot = float(np.dot(yc, yc))
+        if ss_tot == 0.0:
+            return np.nan
+        ss_res = float(np.dot(yc, yc)) - float(np.dot(yc, xc)) ** 2 / denom
+        return 1.0 - ss_res / ss_tot
+
+    return df.groupby(code_col)[value_col].transform(
+        lambda s: s.rolling(window, min_periods=window).apply(_rsq, raw=True)
+    )
 
 
 def _regbeta_long_panel(
@@ -762,6 +818,8 @@ def compile_formula(
         "_sma_long_panel": _sma_long_panel,
         "_wma_long_panel": _wma_long_panel,
         "_ema_long_panel": _ema_long_panel,
+        "_ts_slope_long_panel": _ts_slope_long_panel,
+        "_ts_rsq_long_panel": _ts_rsq_long_panel,
         "_regbeta_long_panel": _regbeta_long_panel,
         "_residual_long_panel": _residual_long_panel,
     }
