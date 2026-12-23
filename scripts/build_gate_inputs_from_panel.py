@@ -248,6 +248,15 @@ SPECS: dict[str, dict] = {
         "fields": ["volume"], "direction": "positive",
         "how": "VSTD_h = std(volume,h)/volume，h=20",
     },
+    # ── 2026-12-23 七期 E: mo_turnover —— 剩余 6 条 in_panel 里唯一真能算的 ──
+    # 口径同 mo_pb：字典「月度平均换手率」→ 20 交易日滚动均值。
+    # 注意字典 direction=positive，但 definition 写「高换手伴随后续低收益」，
+    # 两处自相矛盾；八门的方向取训练段 IC 符号，故此处不影响结果，仅记录。
+    "mo_turnover": {
+        "formula": "MEAN(TURNOVER, 20)", "window": 20,
+        "fields": ["turnover_rate"], "direction": "positive",
+        "how": "月度平均换手率 → MEAN(turnover_rate, 20)；字典 direction 与 definition 符号不一致",
+    },
 }
 
 
@@ -344,6 +353,8 @@ def _perturbed_formula(fid: str, window: int) -> str:
         return f"MEAN(VOLUME, {window}) / VOLUME"
     if fid == "lex_volume_variability":
         return f"STD(VOLUME, {window}) / VOLUME"
+    if fid == "mo_turnover":
+        return f"MEAN(TURNOVER, {window})"
     raise KeyError(fid)
 
 
