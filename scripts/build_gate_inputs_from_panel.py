@@ -48,6 +48,8 @@ FIELD_MAP = {
     "PREV_CLOSE": "prev_close",
     "FLOAT_MKT_CAP": "float_mkt_cap",
     "TOTAL_TURNOVER": "total_turnover",
+    # 2026-12-22 六期 A: quarterly standardized earnings surprise (akshare EPS)
+    "SUE": "sue",
 }
 
 # factor_id -> (compile_formula formula, window, required fields, direction,
@@ -143,6 +145,13 @@ SPECS: dict[str, dict] = {
         "fields": ["daily_return", "close"], "direction": "positive",
         "how": "INTER_MAX_STREV = cs_zscore(max_20d(r) * rev_1m); legs expanded inline, ZSCORE = cross-sectional z",
     },
+    # 六期 A: needs the quarterly SUE column (add_panel_eps_cols.py -> panel 22→24 cols)
+    "inter_mom_sue": {
+        "formula": "ZSCORE((DELAY(CLOSE, 21) / DELAY(CLOSE, 252) - 1) * SUE)",
+        "window": 252,
+        "fields": ["close", "sue"], "direction": "positive",
+        "how": "INTER_MOM_SUE = cs_zscore(mom_12_1 * SUE); legs expanded inline",
+    },
 }
 
 
@@ -194,6 +203,11 @@ def _perturbed_formula(fid: str, window: int) -> str:
     if fid == "inter_max_strev":
         # only the MAX leg has a window; the reversal leg is fixed at 21
         return f"ZSCORE(MAX(RETURN, {window}) * -(CLOSE / DELAY(CLOSE, 21) - 1))"
+    if fid == "inter_mom_sue":
+        # scale the short leg with the long one (same rule as momentum_12_1);
+        # SUE is quarterly and window-less -> untouched
+        short = max(1, int(round(21 * window / 252)))
+        return f"ZSCORE((DELAY(CLOSE, {short}) / DELAY(CLOSE, {window}) - 1) * SUE)"
     raise KeyError(fid)
 
 
