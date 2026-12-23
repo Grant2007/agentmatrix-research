@@ -323,6 +323,14 @@ SPECS: dict[str, dict] = {
         "fields": ["gross_margin"], "direction": "positive",
         "how": "ΔGM = 毛利率_t − 毛利率_{t-4}（4 季度）；季度值日频前向填充 → 252 交易日近似",
     },
+    # ── 2026-12-24 十四期：mo_volatility = 月内日收益率标准差 ──
+    # 面板有 daily_return（RETURN 已映射），按月 ≈ 21 交易日取 STD；口径与 mo_* 同族的
+    # 月度窗口约定一致（1 月 ≈ 21 交易日）。
+    "mo_volatility": {
+        "formula": "STD(RETURN, 21)", "window": 21,
+        "fields": ["daily_return"], "direction": "positive",
+        "how": "月内日收益率标准差 → STD(RETURN, 21)（月 ≈ 21 交易日）",
+    },
 }
 
 
@@ -435,6 +443,8 @@ def _perturbed_formula(fid: str, window: int) -> str:
         return f"GROSS_MARGIN - DELAY(GROSS_MARGIN, {window})"
     if fid in ("mo_return", "mo_mom_3m", "mo_mom_6m", "mo_mom_12m"):
         return f"CLOSE / DELAY(CLOSE, {window}) - 1"       # 窗口可动，收益腿不动
+    if fid == "mo_volatility":
+        return f"STD(RETURN, {window})"                    # 窗口可动
     raise KeyError(fid)
 
 
