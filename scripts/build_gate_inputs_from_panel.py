@@ -250,6 +250,23 @@ SPECS: dict[str, dict] = {
         "fields": ["volume"], "direction": "positive",
         "how": "VSTD_h = std(volume,h)/volume，h=20",
     },
+    # ── 2026-12-24 九期: LEXICON 剩余 3 条（字段本就在面板，之前 std_fields 空→漏登记）──
+    "lex_updown_balance": {
+        # mean(up_day) - mean(down_day) == mean(sign(Δclose)) over h
+        "formula": "SUM(SIGN(DELTA(CLOSE, 1)), 20) / 20", "window": 20,
+        "fields": ["close"], "direction": "positive",
+        "how": "CNTD_h = mean(up_day)-mean(down_day) 化简为 mean(sign(Δclose))，h=20",
+    },
+    "lex_volume_trend": {
+        "formula": "SUM(DELTA(VOLUME, 1), 20) / SUM(ABS(DELTA(VOLUME, 1)), 20)", "window": 20,
+        "fields": ["volume"], "direction": "positive",
+        "how": "VSUMD_h = (ΣΔv gains − ΣΔv losses)/Σ|Δv| = ΣΔv/Σ|Δv|，h=20",
+    },
+    "lex_price_volume_confirmation": {
+        "formula": "CORR(CLOSE / DELAY(CLOSE, 1), LOG(1 + VOLUME / DELAY(VOLUME, 1)), 20)", "window": 20,
+        "fields": ["close", "volume"], "direction": "positive",
+        "how": "CORD_h = corr(close_t/close_{t-1}, log(1+volume_t/volume_{t-1}))，h=20",
+    },
     # ── 2026-12-23 七期 E: mo_turnover —— 剩余 6 条 in_panel 里唯一真能算的 ──
     # 口径同 mo_pb：字典「月度平均换手率」→ 20 交易日滚动均值。
     # 注意字典 direction=positive，但 definition 写「高换手伴随后续低收益」，
@@ -363,6 +380,12 @@ def _perturbed_formula(fid: str, window: int) -> str:
         return f"MEAN(VOLUME, {window}) / VOLUME"
     if fid == "lex_volume_variability":
         return f"STD(VOLUME, {window}) / VOLUME"
+    if fid == "lex_updown_balance":
+        return f"SUM(SIGN(DELTA(CLOSE, 1)), {window}) / {window}"
+    if fid == "lex_volume_trend":
+        return f"SUM(DELTA(VOLUME, 1), {window}) / SUM(ABS(DELTA(VOLUME, 1)), {window})"
+    if fid == "lex_price_volume_confirmation":
+        return f"CORR(CLOSE / DELAY(CLOSE, 1), LOG(1 + VOLUME / DELAY(VOLUME, 1)), {window})"
     if fid == "mo_turnover":
         return f"MEAN(TURNOVER, {window})"
     if fid == "inter_gm_turnover":
