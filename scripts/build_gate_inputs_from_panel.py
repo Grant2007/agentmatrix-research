@@ -284,6 +284,28 @@ SPECS: dict[str, dict] = {
         "fields": ["gross_margin", "turnover_rate"], "direction": "positive",
         "how": "z_a × z_b 的等价写法：先乘积再截面 z；字典原文 z(gross_margin × turnover)",
     },
+    # ── 2026-12-24 九期: 4 条 mo_* 月频收益因子（短语表补「累计收益」后才进 in_panel）──
+    # 字典是月频面板，本地面板是日频 → 沿用 mo_pb 的约定：1 个月 ≈ 21 交易日。
+    "mo_return": {
+        "formula": "CLOSE / DELAY(CLOSE, 21) - 1", "window": 21,
+        "fields": ["close"], "direction": "positive",
+        "how": "月内累计收益率 → close_t/close_{t-21}-1（月≈21 交易日）",
+    },
+    "mo_mom_3m": {
+        "formula": "CLOSE / DELAY(CLOSE, 63) - 1", "window": 63,
+        "fields": ["close"], "direction": "positive",
+        "how": "过去3个月累计收益 → close_t/close_{t-63}-1（3 月≈63 交易日）",
+    },
+    "mo_mom_6m": {
+        "formula": "CLOSE / DELAY(CLOSE, 126) - 1", "window": 126,
+        "fields": ["close"], "direction": "positive",
+        "how": "过去6个月累计收益 → close_t/close_{t-126}-1（6 月≈126 交易日）",
+    },
+    "mo_mom_12m": {
+        "formula": "CLOSE / DELAY(CLOSE, 252) - 1", "window": 252,
+        "fields": ["close"], "direction": "positive",
+        "how": "过去12个月累计收益 → close_t/close_{t-252}-1（12 月≈252 交易日）",
+    },
     # ── 2026-12-24 九期: delta_gross_margin —— normalize 把 毛利率 改成 in_panel 后才可算 ──
     # 字典 ΔGM = 毛利率_t − 毛利率_{t-4}（t−4 为 4 个季度）。面板 gross_margin 是按公告日
     # PIT 的季度值前向填充（实测同一代码 ~93 天才变一次），故 4 季度 ≈ 252 交易日。
@@ -400,6 +422,8 @@ def _perturbed_formula(fid: str, window: int) -> str:
         return "ZSCORE(GROSS_MARGIN * TURNOVER)"            # window-less: z is cross-sectional
     if fid == "delta_gross_margin":
         return f"GROSS_MARGIN - DELAY(GROSS_MARGIN, {window})"
+    if fid in ("mo_return", "mo_mom_3m", "mo_mom_6m", "mo_mom_12m"):
+        return f"CLOSE / DELAY(CLOSE, {window}) - 1"       # 窗口可动，收益腿不动
     raise KeyError(fid)
 
 
