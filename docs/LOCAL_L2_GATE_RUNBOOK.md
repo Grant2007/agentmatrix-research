@@ -3,7 +3,7 @@
 > 适用范围：本机自带 `runtime/l2/validation_panel.parquet`（baostock + qlib `cn_data` 拼出的 A 股日频真值面板），
 > 用**常驻 CLI 入口**跑八门，不再依赖 ad-hoc runner。
 > 与 `docs/delivery/runbook_hermes.md` 的区别：那份是 115 服务器 / RQData 全景口径（13M 行），
-> 这份是本机 L2 口径（48 万行 / 27 列 / 1615 交易日 / 493 代码）。
+> 这份是本机 L2 口径（**483,903 行 / 28 列 / 1,615 交易日 / 493 代码**）。
 
 ## 1. 两步跑完一批（常驻命令）
 
