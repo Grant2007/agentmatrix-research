@@ -57,6 +57,8 @@ FIELD_MAP = {
     "INDEX_RETURN": "index_return",
     # 2026-12-23 七期 D: LEXICON descriptors need volume
     "VOLUME": "volume",
+    # 2026-12-23 七期 F: quarterly gross margin (akshare 销售毛利率) -> inter_gm_turnover
+    "GROSS_MARGIN": "gross_margin",
 }
 
 # factor_id -> (compile_formula formula, window, required fields, direction,
@@ -257,6 +259,14 @@ SPECS: dict[str, dict] = {
         "fields": ["turnover_rate"], "direction": "positive",
         "how": "月度平均换手率 → MEAN(turnover_rate, 20)；字典 direction 与 definition 符号不一致",
     },
+    # ── 2026-12-23 七期 F: inter_gm_turnover —— 补 gross_margin 列后才能算 ──
+    # 字典 z(gross_margin × turnover) = 横截面 z(gross_margin × turnover_rate)。
+    # 无滚动窗口（z 是截面的），窗口参数记 1；direction 按字典 positive。
+    "inter_gm_turnover": {
+        "formula": "ZSCORE(GROSS_MARGIN * TURNOVER)", "window": 1,
+        "fields": ["gross_margin", "turnover_rate"], "direction": "positive",
+        "how": "z_a × z_b 的等价写法：先乘积再截面 z；字典原文 z(gross_margin × turnover)",
+    },
 }
 
 
@@ -355,6 +365,8 @@ def _perturbed_formula(fid: str, window: int) -> str:
         return f"STD(VOLUME, {window}) / VOLUME"
     if fid == "mo_turnover":
         return f"MEAN(TURNOVER, {window})"
+    if fid == "inter_gm_turnover":
+        return "ZSCORE(GROSS_MARGIN * TURNOVER)"            # window-less: z is cross-sectional
     raise KeyError(fid)
 
 
