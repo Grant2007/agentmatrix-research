@@ -133,6 +133,16 @@ SPECS: dict[str, dict] = {
         "fields": ["close", "open"], "direction": "positive",
         "how": "INTRADAY_REV_20 = -mean_20d(intraday return open->close)",
     },
+    # ── 2026-12-22 六期 A: the interaction candidate that is computable now ──
+    # dictionary: z(lottery_max × reversal_1m) — both legs already in SPECS above,
+    # expanded inline (a factor cannot reference another factor's series).
+    # inter_mom_sue still needs EPS (panel has no eps column) -> left out.
+    "inter_max_strev": {
+        "formula": "ZSCORE(MAX(RETURN, 20) * -(CLOSE / DELAY(CLOSE, 21) - 1))",
+        "window": 20,
+        "fields": ["daily_return", "close"], "direction": "positive",
+        "how": "INTER_MAX_STREV = cs_zscore(max_20d(r) * rev_1m); legs expanded inline, ZSCORE = cross-sectional z",
+    },
 }
 
 
@@ -181,6 +191,9 @@ def _perturbed_formula(fid: str, window: int) -> str:
         return f"MEAN(OPEN / PREV_CLOSE - 1, {window})"
     if fid == "intraday_rev_20":
         return f"-MEAN(CLOSE / OPEN - 1, {window})"
+    if fid == "inter_max_strev":
+        # only the MAX leg has a window; the reversal leg is fixed at 21
+        return f"ZSCORE(MAX(RETURN, {window}) * -(CLOSE / DELAY(CLOSE, 21) - 1))"
     raise KeyError(fid)
 
 

@@ -115,6 +115,31 @@ def cross_sectional_rank(
     return df.groupby(date_col)[value_col].rank(method="average", pct=True, ascending=ascending)
 
 
+def cross_sectional_zscore(
+    df: pd.DataFrame,
+    value_col: str | None = None,
+    *,
+    date_col: str = "date",
+) -> pd.Series | pd.DataFrame:
+    """Cross-sectional z-score: (x - mean_cs) / std_cs, per date.
+
+    2026-12-22 六期 A: registered so `z(a * b)` formulas in the dictionary
+    (inter_mom_sue / inter_max_strev) can actually be evaluated.  Population
+    std (ddof=0) so the result is deterministic; a date with zero dispersion
+    yields NaN rather than inf (nothing to rank cross-sectionally).
+    """
+    def _z(group: pd.Series) -> pd.Series:
+        mu = group.mean()
+        sd = group.std(ddof=0)
+        if pd.isna(sd) or sd == 0:
+            return group * np.nan
+        return (group - mu) / sd
+
+    if value_col is None or not isinstance(value_col, str):
+        return df.sub(df.mean(axis=1), axis=0).div(df.std(axis=1, ddof=0).replace(0.0, np.nan), axis=0)
+    return df.groupby(date_col)[value_col].transform(_z)
+
+
 def ts_delay(df: pd.DataFrame, value_col: str, periods: int, *, code_col: str = "code") -> pd.Series:
     return df.groupby(code_col)[value_col].shift(as_window(periods))
 
@@ -749,6 +774,7 @@ __all__ = [
     "compute_vwap",
     "cross_sectional_rank",
     "cross_sectional_scale",
+    "cross_sectional_zscore",
     "decay_linear",
     "delta",
     "filter_values",

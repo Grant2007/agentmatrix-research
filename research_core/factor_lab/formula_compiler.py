@@ -30,6 +30,7 @@ from research_core.factor_lab.operators import (
     compute_vwap,
     cross_sectional_rank,
     cross_sectional_scale,
+    cross_sectional_zscore,
     decay_linear,
     indneutralize,
     rolling_corr,
@@ -283,6 +284,10 @@ def _extract_field_name(node: Expr) -> str:
 # window / parameter and is passed directly (not assigned as a column).
 _PANEL_OPERATORS: dict[str, tuple[str, int]] = {
     "RANK":          ("cross_sectional_rank", 1),
+    # 2026-12-22 六期 A: cross-sectional z-score, for `z(a * b)` interaction
+    # formulas (inter_mom_sue / inter_max_strev).  No window parameter.
+    "ZSCORE":        ("cross_sectional_zscore", 1),
+    "Z":             ("cross_sectional_zscore", 1),
     "TS_RANK":       ("ts_rank",               1),
     "DELTA":         ("ts_delta",              1),
     # 2026-12-22 ④-b: DELAY(x, n) — lag, i.e. x_{t-n}.  ts_delay() already
@@ -455,6 +460,11 @@ class CodeGenerator:
                     assign = f"df.assign({col_name}={series_vars[0]})"
                     if func_name == "RANK":
                         # RANK takes no extra parameters
+                        self.statements.append(
+                            f"{var} = {py_func}({assign}, \"{col_name}\")"
+                        )
+                    elif func_name in ("ZSCORE", "Z"):
+                        # cross-sectional z-score: no window / extra params
                         self.statements.append(
                             f"{var} = {py_func}({assign}, \"{col_name}\")"
                         )
@@ -651,6 +661,7 @@ def compile_formula(
         "signed_power": signed_power,
         "cross_sectional_rank": cross_sectional_rank,
         "cross_sectional_scale": cross_sectional_scale,
+        "cross_sectional_zscore": cross_sectional_zscore,
         "ts_rank": ts_rank,
         "ts_delta": ts_delta,
         "ts_delay": ts_delay,
