@@ -125,3 +125,4 @@ $PY scripts/review_triage.py                  # 不在 pipeline 内，必须手�
   十六期（`add_panel_roe_cols.py` 补 `roe`/`np_margin` → `mo_roe`/`mo_np_margin` 入八门，`batch_run_27`；open 40→36）、
   十七期（`mo_pe`/`mo_ps`/`mo_pcf` 按 TTM 口径入八门，`batch_run_28`；`mo_log_mcap` 仍缺口径：面板无总市值列；open 36→30）、
   十八期（`add_panel_mkt_cap_cols.py` 补 `total_share`/`mkt_cap` → `mo_log_mcap` 入八门，`batch_run_29`；open 30→28）。
+  十九期（尝试补 `min_vol_std` 给 `dw_utd`：`add_panel_min_vol_std_cols.py` 用 baostock 5 分钟线求日内 `std(volume)`，只拿到 20/493 只缓存；并行分片互相踢登录 + 账号被 baostock 记为黑名单（`error_code=10001011`），面板已退回 32 列基线、不纳半成品列。**待 baostock 恢复后 `--no-write` 续跑即可**，缓存可断点续）。
