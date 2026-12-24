@@ -90,31 +90,32 @@ $PY scripts/review_triage.py                  # 不在 pipeline 内，必须手�
 （`direction = 1 if train_mean >= 0 else -1`）。字典 `direction` 与候选清单 `direction` 都不是真源；
 `gate_validation.direction_used` 记录真正用的符号，`direction_declared` 只在两者不一致时出现。
 
-## 6. 现状（2026-12-24，`batch_run_28`）
+## 6. 现状（2026-12-24，`batch_run_29`）
 
-- 门输入 **47 因子**，面板 **30 列**（含 `gross_margin` / `index_return` / `sue` / `eps_q` / `roe` / `np_margin`）。
-- 结论：**1 validated（`nret_20`）/ 46 rejected**，无 error、无 needs_human。
+- 门输入 **48 因子**，面板 **32 列**（含 `gross_margin` / `index_return` / `sue` / `eps_q` / `roe` / `np_margin` / `total_share` / `mkt_cap`）。
+- 结论：**1 validated（`nret_20`）/ 47 rejected**，无 error、无 needs_human。
 - 字典 135 条：`83 rejected / 48 needs_human_review / 3 reference_only / 1 qualified_candidate`。
   （`reference_only` 3 条 = 八门实证的重复副本，见下「重复」一节；`dict_tier` 不变量仍是
   rejected→dictionary_only，其余 candidate。）
-- 失败门分布（47 条累计）：`cost_adjusted_return` 40、`residual_ic` 29、`rank_ic` 18、
+- 失败门分布（48 条累计）：`cost_adjusted_return` 41、`residual_ic` 30、`rank_ic` 18、
   `coverage` 6、`style_r2` 3、`dd_vol_ratio` 3、`parameter_perturbation` 3。
 - 成本门定论（`factor-db/data/raw/gate_cost_diagnosis.md`，该报告基于 `batch_run_20` 的 31 条：
   成本失败 14 条里 12 条 gross ≤ 0）：**净 = 毛 − (252/stride)·turnover·round_trip** → **降换手救不了**。
 - `in_panel` 还剩 4 条未过八门：`dw_rpv` `dw_utd` `dw_momentum_volume_adjusted`（需分钟数据）、`hibor_6cebfdfe`（指数择时策略，非截面对齐）。
-- `std_in_panel` **51 条** = 47 条已过八门 + 上面那 4 条（`mo_return` / `mo_mom_3m` / `mo_mom_6m` / `mo_mom_12m`
+- `std_in_panel` **52 条** = 48 条已过八门 + 上面那 4 条（`mo_return` / `mo_mom_3m` / `mo_mom_6m` / `mo_mom_12m`
   已在 `batch_run_24` 补齐，月频 ≈ 21 交易日/月折算；`dw_candle_five_price_proxy` 在 `batch_run_25`、
   `mo_volatility`（`STD(RETURN, 21)`，按月 ≈ 21 交易日取月内日收益标准差）在 `batch_run_26`、
   `mo_roe` / `mo_np_margin`（面板补 `roe` / `np_margin` 两列后，`DELAY(x, 63)` = 滞后一季度）在 `batch_run_27` 补齐、
-  `mo_pe` / `mo_ps` / `mo_pcf`（字典静态估值，面板只有 TTM 报价 → `MEAN(pe_ttm|ps_ttm|pcf_ttm, 20)`）在 `batch_run_28` 补齐）。
+  `mo_pe` / `mo_ps` / `mo_pcf`（字典静态估值，面板只有 TTM 报价 → `MEAN(pe_ttm|ps_ttm|pcf_ttm, 20)`）在 `batch_run_28` 补齐、
+  `mo_log_mcap`（面板补 `total_share` / `mkt_cap` 两列后 `LOG(MKT_CAP)`，股本按 baostock `pubDate` PIT）在 `batch_run_29` 补齐）。
 - 重复已由验证器实证并**落库**（`factor-db/scripts/gate_duplicate_scan.py` → `data/raw/gate_duplicate_scan.md`）：
-  47 条里 **3 组 6 条**指标向量逐位同值。脚本 `--apply`（流水线 `dup_scan` 步）自动选正本 3 条、
+  48 条里 **3 组 6 条**指标向量逐位同值。脚本 `--apply`（流水线 `dup_scan` 步）自动选正本 3 条、
   副本 3 条写 `duplicate_of` + `duplicate_of_evidence` + `screening_status=reference_only`（留档不入策略池）：
   `dw_candle_five_price_proxy`→`kplus_20`、`mo_return`→`reversal_1m`、`mo_turnover`→`turnover_20`。
   选正本规则（确定性）：字典声明方向与验证器 `direction_used` 一致优先 → `score_final` 高 → 名字序；
   正本一个字段不动，只动副本；幂等（重跑 `applied=0`）。
 - `std_status` **88 ok / 9 partial / 3 unmapped / 35 placeholder**。
-- `review_queue` open **30** 行 / 总 251（累计结案 221，规则 4 类：已定案 / 理由过时 / 疑似重复被否证 / 待补实证已兑现）。
+- `review_queue` open **28** 行 / 总 251（累计结案 223，规则 4 类：已定案 / 理由过时 / 疑似重复被否证 / 待补实证已兑现）。
 - 期数进度：七期 C→F（EMA / TS_SLOPE+TS_RSQ / mo_turnover / gross_margin）、八期（direction_used）、
   九期（剩余 3 条 lex_* 与 `delta_gross_margin` 入八门 + 字段登记补录 + `MANUAL_FIELDS` 覆盖表 +
   4 条 `mo_*` 短语映射与入八门）、十期（`C_t/H_t/L_t/O_t/C_{t-1}` 记号入字段表 →
@@ -122,4 +123,5 @@ $PY scripts/review_triage.py                  # 不在 pipeline 内，必须手�
   十一期（`gate_duplicate_scan` 常驻化 + 接入流水线）、十二→十四期（`review_queue` 规则 3/4 与报告口径修正）、
   十五期（`dup_scan --apply`：3 组重复落库 = 3 条 `reference_only` + `duplicate_of`；open 43→40）、
   十六期（`add_panel_roe_cols.py` 补 `roe`/`np_margin` → `mo_roe`/`mo_np_margin` 入八门，`batch_run_27`；open 40→36）、
-  十七期（`mo_pe`/`mo_ps`/`mo_pcf` 按 TTM 口径入八门，`batch_run_28`；`mo_log_mcap` 仍缺口径：面板无总市值列；open 36→30）。
+  十七期（`mo_pe`/`mo_ps`/`mo_pcf` 按 TTM 口径入八门，`batch_run_28`；`mo_log_mcap` 仍缺口径：面板无总市值列；open 36→30）、
+  十八期（`add_panel_mkt_cap_cols.py` 补 `total_share`/`mkt_cap` → `mo_log_mcap` 入八门，`batch_run_29`；open 30→28）。

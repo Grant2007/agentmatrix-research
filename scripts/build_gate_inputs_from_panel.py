@@ -47,6 +47,8 @@ FIELD_MAP = {
     "OPEN": "open",
     "PREV_CLOSE": "prev_close",
     "FLOAT_MKT_CAP": "float_mkt_cap",
+    # 2026-12-24 十八期: total market cap (baostock totalShare, PIT by pubDate)
+    "MKT_CAP": "mkt_cap",
     "TOTAL_TURNOVER": "total_turnover",
     # 2026-12-22 六期 A: quarterly standardized earnings surprise (akshare EPS)
     "SUE": "sue",
@@ -370,6 +372,13 @@ SPECS: dict[str, dict] = {
         "fields": ["pcf_ttm"], "direction": "positive",
         "how": "P/CF 月度均值 → MEAN(pcf_ttm, 20)；面板无静态 pcf，用 TTM 口径",
     },
+    # ── 2026-12-24 十八期：mo_log_mcap —— log(总市值)，补 mkt_cap 列后才可测 ──
+    "mo_log_mcap": {
+        "formula": "LOG(MKT_CAP)", "window": 1,
+        "fields": ["mkt_cap"], "direction": "positive",
+        "how": "log(总市值) → LOG(mkt_cap)；mkt_cap = close * total_share（baostock totalShare，按 pubDate PIT），"
+               "不再用流通市值冒充（field_map 明令不做近似替换）",
+    },
 }
 
 
@@ -494,6 +503,8 @@ def _perturbed_formula(fid: str, window: int) -> str:
         return f"MEAN(PS_TTM, {window})"
     if fid == "mo_pcf":
         return f"MEAN(PCF_TTM, {window})"
+    if fid == "mo_log_mcap":
+        return "LOG(MKT_CAP)"                              # window-less by nature
     raise KeyError(fid)
 
 
