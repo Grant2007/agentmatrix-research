@@ -121,6 +121,11 @@ $PY scripts/review_triage.py                  # 不在 pipeline 内，必须手�
   选正本规则（确定性）：字典声明方向与验证器 `direction_used` 一致优先 → `score_final` 高 → 名字序；
   正本一个字段不动，只动副本；幂等（重跑 `applied=0`）。
 - `std_status` **88 ok / 9 partial / 3 unmapped / 35 placeholder**。
+- 2026-12-24 二十一期（第 ⑧ 环「拼成策略」）：`scripts/build_strategy_from_pool.py` 把合格因子池
+  拼成 top50 等权多头组合并回测（10 日换仓、来回 3bp），产物落 `runtime/l2/strategy_run/`，
+  qfs 看板新增「策略回测」页签。**先看 `docs/STRATEGY_FROM_POOL.md` 里「怎么读这三个数字」一节再引用数字**：
+  `composite_validated_pool` 与唯一入池因子 `nret_20` 完全相同（池子只有 1 条），
+  全池 8 条合成全样本年化 2.85% / 超额 +1.15%，但样本外超额 −1.18%（**样本外没有超额**）。
 - `review_queue` open **28** 行 / 总 251（累计结案 223，规则 4 类：已定案 / 理由过时 / 疑似重复被否证 / 待补实证已兑现）。
 - 期数进度：七期 C→F（EMA / TS_SLOPE+TS_RSQ / mo_turnover / gross_margin）、八期（direction_used）、
   九期（剩余 3 条 lex_* 与 `delta_gross_margin` 入八门 + 字段登记补录 + `MANUAL_FIELDS` 覆盖表 +
