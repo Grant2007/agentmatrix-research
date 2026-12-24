@@ -25,6 +25,7 @@ import json
 import sys
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 _PKG_ROOT = Path(__file__).resolve().parents[1]
@@ -398,6 +399,44 @@ SPECS: dict[str, dict] = {
     },
 }
 
+# ── 2026-12-24 廿二期：抓新因子补位（5 条 WorldQuant Alpha101 + 1 条长期动量）──
+# 库存 4 条未过八门的都是自研/自抓（dw_rpv / dw_utd / dw_momentum_volume_adjusted /
+# hibor_6cebfdfe），用户明确「不行就换新的」。这 6 条来自已入库的外部因子库
+# catalog_dictionary_1125.csv，公式只依赖面板 32 列，且与现有 135 条**不同族**
+# （量价秩相关族，原有 lex_* / inter_* 都不做 rank-corr）。零新数据、零新列。
+SPECS.update({
+    "wq_alpha3": {
+        "formula": "-1 * RANK(CORR(RANK(OPEN), RANK(VOLUME), 10))", "window": 10,
+        "fields": ["open", "volume"], "direction": "negative",
+        "how": "Alpha#3 原文 -1*rank(corr(rank(open), rank(volume), 10))；秩相关与取值区间无关",
+    },
+    "wq_alpha13": {
+        "formula": "-1 * RANK(COV(RANK(CLOSE), RANK(VOLUME), 5))", "window": 5,
+        "fields": ["close", "volume"], "direction": "negative",
+        "how": "Alpha#13 原文 -1*rank(cov(rank(close), rank(volume), 5))",
+    },
+    "wq_alpha16": {
+        "formula": "-1 * RANK(COV(RANK(HIGH), RANK(VOLUME), 5))", "window": 5,
+        "fields": ["high", "volume"], "direction": "negative",
+        "how": "Alpha#16 原文 -1*rank(cov(rank(high), rank(volume), 5))",
+    },
+    "wq_alpha44": {
+        "formula": "-1 * CORR(HIGH, RANK(VOLUME), 5)", "window": 5,
+        "fields": ["high", "volume"], "direction": "negative",
+        "how": "Alpha#44 原文 -1*corr(high, rank(volume), 5)",
+    },
+    "wq_alpha15": {
+        "formula": "-1 * SUM(RANK(CORR(RANK(HIGH), RANK(VOLUME), 3)), 3)", "window": 3,
+        "fields": ["high", "volume"], "direction": "negative",
+        "how": "Alpha#15 原文 -1*sum(rank(corr(rank(high), rank(volume), 3)), 3)",
+    },
+    "mom_24_1": {
+        "formula": "DELAY(CLOSE, 21) / DELAY(CLOSE, 504) - 1", "window": 504,
+        "fields": ["close"], "direction": "positive",
+        "how": "24 个月动量、跳过最近 1 个月：close(t-21)/close(t-504)-1（24 月≈504 交易日）",
+    },
+})
+
 
 # configs/validation_gates.yaml → perturbation.multipliers (keep in sync)
 PERTURB_MULTIPLIERS = (0.8, 1.2)
@@ -526,6 +565,22 @@ def _perturbed_formula(fid: str, window: int) -> str:
         # 只有 20 日窗口可动；min_vol_std/circulation_a 是日内腿，不动
         return (f"STD(MIN_VOL_STD / CIRCULATION_A, {window})"
                 f" / MEAN(MIN_VOL_STD / CIRCULATION_A, {window})")
+    # ── 廿二期 6 条新因子：只动窗口参数，公式结构不动 ──
+    if fid == "wq_alpha3":
+        return f"-1 * RANK(CORR(RANK(OPEN), RANK(VOLUME), {window}))"
+    if fid == "wq_alpha13":
+        return f"-1 * RANK(COV(RANK(CLOSE), RANK(VOLUME), {window}))"
+    if fid == "wq_alpha16":
+        return f"-1 * RANK(COV(RANK(HIGH), RANK(VOLUME), {window}))"
+    if fid == "wq_alpha44":
+        return f"-1 * CORR(HIGH, RANK(VOLUME), {window})"
+    if fid == "wq_alpha15":
+        # 内层 corr 窗口与外层 sum 窗口在原文里同为 3，扰动时一起按比例缩放
+        return f"-1 * SUM(RANK(CORR(RANK(HIGH), RANK(VOLUME), {window})), {window})"
+    if fid == "mom_24_1":
+        # 与 momentum_12_1 同规则：短腿按长腿等比例缩放
+        short = max(1, int(round(21 * window / 504)))
+        return f"DELAY(CLOSE, {short}) / DELAY(CLOSE, {window}) - 1"
     raise KeyError(fid)
 
 
@@ -536,12 +591,15 @@ def build(panel_path: Path, out_dir: Path, only: list[str] | None = None) -> dic
 
     def _series(fid: str, formula: str, series_name: str) -> pd.DataFrame:
         fn = compile_formula(formula, field_map=FIELD_MAP, alpha_name=f"_{fid}")
-        values = fn(panel)
+        values = pd.Series(fn(panel)).replace([np.inf, -np.inf], np.nan)
+        # 2026-12-24 廿二期: CORR/COV 在窗口内自变量恒定时会除零 → ±inf；
+        # 八门 loader 只接受有限值（"value contains a non-finite value"），
+        # 这种退化窗口等价于「算不出」，统一按缺失处理。
         return pd.DataFrame({
             "date": panel["date"].to_numpy(),
             "code": panel["code"].astype(str).to_numpy(),
             "factor_name": series_name,
-            "value": pd.Series(values).to_numpy(),
+            "value": values.to_numpy(),
         })
 
     frames = []

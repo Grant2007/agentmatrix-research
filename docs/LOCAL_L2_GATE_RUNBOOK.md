@@ -120,6 +120,12 @@ $PY scripts/review_triage.py                  # 不在 pipeline 内，必须手�
   `dw_candle_five_price_proxy`→`kplus_20`、`mo_return`→`reversal_1m`、`mo_turnover`→`turnover_20`。
   选正本规则（确定性）：字典声明方向与验证器 `direction_used` 一致优先 → `score_final` 高 → 名字序；
   正本一个字段不动，只动副本；幂等（重跑 `applied=0`）。
+- 2026-12-24 廿二期（抓新因子补位）：库存 4 条未过八门的都是自研/自抓，换新。从已入库的
+  `catalog_dictionary_1125.csv` 里挑出 6 条「未进字典 + 只用现有 32 列面板 + 与现有同族不撞」
+  的因子（5 条 WorldQuant Alpha101 量价秩相关族 + 1 条 24 月动量），零新数据。跑法见
+  **`docs/ROUND6_NEW_FACTORS.md`**（两个坑：`train_start` 要挪到 2020-01-06；
+  `CORR/COV` 会出 ±inf 已在 `_series()` 归为 NaN）。结果：6 条全 rejected，**4 条只差成本门**
+  （IC t 5.3–6.9 但扣成本亏 = 信号真、换手贵）。字典 135→141、in_panel 52→58、八门 48→54。
 - `std_status` **88 ok / 9 partial / 3 unmapped / 35 placeholder**。
 - 2026-12-24 二十一期（第 ⑧ 环「拼成策略」）：`scripts/build_strategy_from_pool.py` 把合格因子池
   拼成 top50 多长组合并回测（10 日换仓、来回 3bp），产物落 `runtime/l2/strategy_run/`，
