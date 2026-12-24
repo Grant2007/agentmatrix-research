@@ -68,6 +68,10 @@ FIELD_MAP = {
     "PE_TTM": "pe_ttm",
     "PS_TTM": "ps_ttm",
     "PCF_TTM": "pcf_ttm",
+    # 2026-12-24 二十期（方案三试点）: dw_utd 需要日内分钟成交量标准差
+    # 只有试点面板（validation_panel_utd.parquet）带这列，正式面板会跳过 dw_utd
+    "CIRCULATION_A": "circulation_a",
+    "MIN_VOL_STD": "min_vol_std",
 }
 
 # factor_id -> (compile_formula formula, window, required fields, direction,
@@ -379,6 +383,19 @@ SPECS: dict[str, dict] = {
         "how": "log(总市值) → LOG(mkt_cap)；mkt_cap = close * total_share（baostock totalShare，按 pubDate PIT），"
                "不再用流通市值冒充（field_map 明令不做近似替换）",
     },
+    # ── 2026-12-24 二十期（方案三）: dw_utd 换手率分布均匀度 ──
+    # 字典原文: UTD = neutralize_mv( std_20d(TurnVol)/mean_20d(TurnVol) )
+    #           TurnVol_daily = std(分钟volume / circulation_a)
+    # circulation_a 日内是常数 → std(分钟vol/circ) = std(分钟vol)/circ = min_vol_std/circulation_a
+    # 只保留 core（外层 neutralize_mv 与 dw_gtr 同样未做，理由一致：面板无行业列）
+    "dw_utd": {
+        "formula": "STD(MIN_VOL_STD / CIRCULATION_A, 20) / MEAN(MIN_VOL_STD / CIRCULATION_A, 20)",
+        "window": 20,
+        "fields": ["min_vol_std", "circulation_a"], "direction": "negative",
+        "how": "UTD core = std_20d(TurnVol)/mean_20d(TurnVol), TurnVol=min_vol_std/circulation_a "
+               "（min_vol_std 来自腾讯 ifzq 5 分钟线、仅 2026-06-24..08-31 近端窗口）；"
+               "外层 neutralize_mv 未做（面板无行业列，与 dw_gtr 同一处理）",
+    },
 }
 
 
@@ -505,10 +522,14 @@ def _perturbed_formula(fid: str, window: int) -> str:
         return f"MEAN(PCF_TTM, {window})"
     if fid == "mo_log_mcap":
         return "LOG(MKT_CAP)"                              # window-less by nature
+    if fid == "dw_utd":
+        # 只有 20 日窗口可动；min_vol_std/circulation_a 是日内腿，不动
+        return (f"STD(MIN_VOL_STD / CIRCULATION_A, {window})"
+                f" / MEAN(MIN_VOL_STD / CIRCULATION_A, {window})")
     raise KeyError(fid)
 
 
-def build(panel_path: Path, out_dir: Path) -> dict:
+def build(panel_path: Path, out_dir: Path, only: list[str] | None = None) -> dict:
     panel = pd.read_parquet(panel_path)
     panel["date"] = pd.to_datetime(panel["date"]).dt.normalize()
     panel = panel.sort_values(["code", "date"]).reset_index(drop=True)
@@ -524,10 +545,16 @@ def build(panel_path: Path, out_dir: Path) -> dict:
         })
 
     frames = []
+    skipped: list[str] = []
     for fid, spec in SPECS.items():
+        if only and fid not in only:
+            continue
         missing = [c for c in spec["fields"] if c not in panel.columns]
         if missing:
-            raise KeyError(f"{fid}: panel has no column(s) {missing!r}")
+            # 2026-12-24 二十期：正式面板（32 列）没有 min_vol_std，dw_utd 自动跳过，
+            # 这样同一份脚本能同时服务「正式面板 48 条」和「试点面板 +dw_utd」
+            skipped.append(f"{fid}(missing {','.join(missing)})")
+            continue
         frames.append(_series(fid, spec["formula"], fid))
         # perturbed variants for the parameter_perturbation gate
         for mult in PERTURB_MULTIPLIERS:
@@ -553,10 +580,15 @@ def build(panel_path: Path, out_dir: Path) -> dict:
         "sha256": _sha256(fv_path),
         # sidecar keys are BASE ids only (loader rejects the "|window=" marker here);
         # perturbed series live in the parquet under "<id>|window=<w>".
-        "factors": {fid: {"window": s["window"]} for fid, s in SPECS.items()},
+        "factors": {fid: {"window": s["window"]} for fid, s in SPECS.items()
+                    if (not only or fid in only)
+                    and fid not in {z.split("(")[0] for z in skipped}},
         "value_definition": "; ".join(
-            f"{fid} = {s['formula']} ({s['how']})" for fid, s in SPECS.items()),
+            f"{fid} = {s['formula']} ({s['how']})" for fid, s in SPECS.items()
+            if (not only or fid in only)
+            and fid not in {z.split("(")[0] for z in skipped}),
         "perturbation_multipliers": PERTURB_MULTIPLIERS,
+        "skipped_factors": skipped,
     }
     (out_dir / "factor_values.parquet.json").write_text(
         json.dumps(sidecar, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -568,7 +600,8 @@ def build(panel_path: Path, out_dir: Path) -> dict:
                     "momentum" if "momentum" in fid or "reversal" in fid else "lottery",
         "required_fields": ",".join(s["fields"]), "direction": s["direction"],
         "status": "research", "risk_exposure": "false", "window": str(s["window"]),
-    } for fid, s in SPECS.items()])
+    } for fid, s in SPECS.items()
+        if (not only or fid in only) and fid not in {z.split("(")[0] for z in skipped}])
     cand.to_csv(out_dir / "candidates.csv", index=False, encoding="utf-8")
     return sidecar
 
@@ -577,10 +610,14 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--panel", default=str(PANEL))
     ap.add_argument("--out", default=str(PROJECT_ROOT / "runtime" / "l2" / "gate_inputs"))
+    ap.add_argument("--only", default="", help="comma-separated factor ids (trial runs)")
     args = ap.parse_args()
-    sc = build(Path(args.panel), Path(args.out))
+    sc = build(Path(args.panel), Path(args.out),
+               only=[x.strip() for x in args.only.split(",") if x.strip()] or None)
     print("factor_values:", sc["row_count"], "rows", sc["data_start"], "->", sc["data_end"])
     print("factors:", ", ".join(sc["factors"]))
+    if sc.get("skipped_factors"):
+        print("skipped:", "; ".join(sc["skipped_factors"]))
     return 0
 
 
