@@ -120,6 +120,171 @@ def orientation(signals: list[dict]) -> dict[str, int]:
     return out
 
 
+# ── 第 ⑧ 环 v2：先挑因子、再按权重合成（2026-12-24） ────────────────────────────
+# 等权平均的问题：8 条里混着亏钱因子（等权摊薄），而且 audit_book_to_price 与 mo_pb
+# 横截面秩相关 1.00（同一个因子给两份权重）。修法必须**只用训练期**估权重，
+# 否则就是把样本外的答案抄进模型。
+MIN_NAMES_FOR_IC = 30
+DEDUPE_CORR_THRESHOLD = 0.95
+
+
+def _rowwise_spearman(a: pd.DataFrame, b: pd.DataFrame, min_names: int | None = None) -> pd.Series:
+    """按行（每个交易日）算秩相关，返回按日的时间序列。空格不足 min_names 的日子丢。"""
+    if min_names is None:
+        min_names = MIN_NAMES_FOR_IC
+    x = a.rank(axis=1).to_numpy(dtype=float)
+    y = b.rank(axis=1).to_numpy(dtype=float)
+    valid = np.isfinite(x) & np.isfinite(y)
+    count = valid.sum(axis=1)
+    x = np.where(valid, x, 0.0)
+    y = np.where(valid, y, 0.0)
+    denom_n = np.maximum(count, 1)
+    xc = np.where(valid, x - (x.sum(axis=1) / denom_n)[:, None], 0.0)
+    yc = np.where(valid, y - (y.sum(axis=1) / denom_n)[:, None], 0.0)
+    num = (xc * yc).sum(axis=1)
+    den = np.sqrt((xc ** 2).sum(axis=1) * (yc ** 2).sum(axis=1))
+    ic = np.where((den > 0) & (count >= min_names), num / np.where(den > 0, den, 1.0), np.nan)
+    return pd.Series(ic, index=a.index)
+
+
+def training_ic_table(
+    frame: pd.DataFrame,
+    names: list[str],
+    sign: dict[str, int],
+    *,
+    train_end: str,
+    horizon: int = 10,
+) -> dict:
+    """**只用训练期**算每条因子的 IC/ICIR，以及因子之间的横截面秩相关。
+
+    权重必须在这里估，不能看样本外 —— 否则就是拿答案抄模型。
+    """
+    train = frame[frame.index.get_level_values("date") <= pd.Timestamp(train_end)]
+    if train.empty:
+        raise ValueError("train window is empty; check configs/validation_gates.yaml split")
+    # 样本量门槛：至少 30 只；可交易域本身不足 60 只时（小样本 / 合成面板）放宽到一半
+    n_codes = int(frame.index.get_level_values("code").nunique())
+    threshold = min(MIN_NAMES_FOR_IC, max(3, n_codes // 2))
+    close = train["close"].unstack("code").sort_index()
+    forward = close.shift(-horizon) / close - 1.0
+
+    table: dict[str, dict] = {}
+    matrices: dict[str, pd.DataFrame] = {}
+    for name in names:
+        if name not in train.columns:
+            continue
+        oriented = train[name].unstack("code").sort_index().rank(axis=1, pct=True) * sign[name]
+        matrices[name] = oriented
+        series = _rowwise_spearman(oriented, forward, min_names=threshold).dropna()
+        if series.empty:
+            continue
+        mean = float(series.mean())
+        std = float(series.std())
+        table[name] = {
+            "name": name,
+            "ic_train": round(mean, 6),
+            "ic_std": round(std, 6),
+            "icir_train": round(mean / std, 6) if std else None,
+            "ic_t_train": round(mean / std * np.sqrt(len(series)), 2) if std else None,
+            "ic_positive_share": round(float((series > 0).mean()), 4),
+            "train_days": int(len(series)),
+        }
+
+    corr: dict[str, dict[str, float]] = {}
+    keys = list(matrices)
+    for i, a in enumerate(keys):
+        for b in keys[i + 1:]:
+            value = float(_rowwise_spearman(matrices[a], matrices[b], min_names=threshold).mean())
+            corr.setdefault(a, {})[b] = round(value, 3)
+            corr.setdefault(b, {})[a] = round(value, 3)
+    return {"factors": table, "cross_section_corr": corr, "horizon": horizon, "train_end": str(train_end)[:10]}
+
+
+def build_weight_schemes(ic: dict, names: list[str]) -> dict:
+    """从训练期 IC/ICIR 推出几套权重方案（确定性、无随机、幂等）。
+
+    - ``equal``：等权（现状基线，用来对照）
+    - ``icir``：按训练期 ICIR 加权，ICIR ≤ 0 的权重砍到 0
+    - ``icir_dedup``：在 icir 基础上，把横截面秩相关 ≥0.95 的重复因子只留 ICIR 高的那条
+    - ``icir_top3``：icir_dedup 里 ICIR 最高的 3 条等权（最保守的「先挑再合」）
+    """
+    table = ic["factors"]
+    usable = [n for n in names if n in table and (table[n]["icir_train"] or 0) > 0]
+    icir = {n: float(table[n]["icir_train"]) for n in usable}
+
+    def normalise(weights: dict[str, float]) -> dict[str, float]:
+        total = sum(weights.values())
+        if total <= 0:
+            return {}
+        return {k: round(v / total, 6) for k, v in weights.items()}
+
+    schemes: dict[str, dict] = {}
+    schemes["equal"] = {
+        "members": list(names),
+        "weights": normalise({n: 1.0 for n in names}),
+        "rule": "等权（基线，不看任何 IC）",
+    }
+    schemes["icir"] = {
+        "members": usable,
+        "weights": normalise(dict(icir)),
+        "rule": "按训练期 ICIR 加权，ICIR≤0 的权重为 0",
+    }
+
+    corr = ic["cross_section_corr"]
+    dropped: list[dict] = []
+    kept = sorted(usable, key=lambda n: (-icir[n], n))
+    survivors: list[str] = []
+    for name in kept:
+        rival = None
+        for other in survivors:
+            value = corr.get(name, {}).get(other)
+            if value is not None and abs(value) >= DEDUPE_CORR_THRESHOLD:
+                rival = other
+                break
+        if rival is None:
+            survivors.append(name)
+        else:
+            dropped.append(
+                {
+                    "dropped": name,
+                    "kept": rival,
+                    "rank_corr": corr.get(name, {}).get(rival),
+                    "icir_dropped": round(icir[name], 6),
+                    "icir_kept": round(icir[rival], 6),
+                }
+            )
+    schemes["icir_dedup"] = {
+        "members": survivors,
+        "weights": normalise({n: icir[n] for n in survivors}),
+        "rule": "ICIR 加权；横截面秩相关≥0.95 的重复因子只留 ICIR 高的那条",
+        "dropped_duplicates": dropped,
+    }
+    top3 = survivors[:3]
+    schemes["icir_top3"] = {
+        "members": top3,
+        "weights": normalise({n: 1.0 for n in top3}),
+        "rule": "去重后 ICIR 最高的 3 条等权（最保守的先挑再合）",
+    }
+    return schemes
+
+
+def weighted_score(frame: pd.DataFrame, weights: dict[str, float]) -> pd.Series:
+    """按权重合成打分：Σ w·rank / Σ w（只在**有值**的因子上归一，缺因子不补 0）。"""
+    if not weights:
+        return pd.Series(np.nan, index=frame.index)
+    columns = [f"_o_{n}" for n in weights if f"_o_{n}" in frame.columns]
+    if not columns:
+        return pd.Series(np.nan, index=frame.index)
+    w = np.array([weights[c[3:]] for c in columns], dtype=float)
+    values = frame[columns].to_numpy(dtype=float)
+    present = np.isfinite(values)
+    weighted = np.where(present, values * w, 0.0).sum(axis=1)
+    denom = np.where(present, w, 0.0).sum(axis=1)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        out = np.where(denom > 0, weighted / np.where(denom > 0, denom, 1.0), np.nan)
+    return pd.Series(out, index=frame.index)
+
+
 def cross_section_scores(frame: pd.DataFrame, names: list[str], sign: dict[str, int]) -> pd.DataFrame:
     """按日 rank 百分位 → 乘方向 → 等权平均。缺因子的票由剩余因子平均（skipna）。"""
     available = [n for n in names if n in frame.columns]
@@ -379,11 +544,54 @@ def run(
             }
         )
 
+    # v2：先挑因子、再按权重合成（权重只用训练期 ICIR 估，见 training_ic_table）
+    ic = training_ic_table(
+        frame, [e["name"] for e in pool], sign,
+        train_end=str(config["split"]["train_end"]),
+        horizon=int(config.get("forward_returns", {}).get("primary_horizon", 10)),
+    )
+    schemes = build_weight_schemes(ic, [e["name"] for e in pool])
+    weighted_signals: list[dict] = []
+    for scheme_name in ("icir", "icir_dedup", "icir_top3"):
+        scheme = schemes[scheme_name]
+        weights = scheme["weights"]
+        if not weights:
+            continue
+        frame["_score"] = weighted_score(frame, weights)
+        full = backtest(
+            frame, "_score", top_n=top_n, stride=stride,
+            round_trip=round_trip, tradable_dates=window(start),
+        )
+        oos = backtest(
+            frame, "_score", top_n=top_n, stride=stride,
+            round_trip=round_trip, tradable_dates=window(oos_start),
+        )
+        weighted_signals.append(
+            {
+                "name": f"composite_{scheme_name}",
+                "kind": "composite",
+                "members": scheme["members"],
+                "weights": weights,
+                "weight_rule": scheme["rule"],
+                "dropped_duplicates": scheme.get("dropped_duplicates", []),
+                "in_validated_pool": False,
+                "direction_used": "positive (oriented)",
+                "failed_gates": [],
+                "gate_net_annualized": None,
+                "full": full["metrics"],
+                "oos": oos["metrics"],
+                "yearly": yearly_table(full["curve"]),
+                "_backtest": full,
+            }
+        )
+    signals.extend(weighted_signals)
+
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     headline = next(
-        (s for s in signals if s["name"] == "composite_pool"),
-        next((s for s in signals if s["kind"] == "composite"), signals[0]),
+        (s for s in signals if s["name"] == "composite_icir_dedup"),
+        next((s for s in signals if s["name"] == "composite_pool"),
+             next((s for s in signals if s["kind"] == "composite"), signals[0])),
     )
     curve_source = headline["_backtest"] or {"curve": [], "weights": []}
     pd.DataFrame(curve_source["curve"]).to_csv(out_dir / "nav_curve.csv", index=False)
@@ -442,6 +650,11 @@ def run(
         "cost": {"round_trip_total": round_trip, "applied_as": "turnover * round_trip_total"},
         "top_n": top_n,
         "stride": stride,
+        "training_ic": ic,
+        "weight_schemes": {
+            k: {kk: vv for kk, vv in v.items() if kk != "members"}
+            for k, v in schemes.items()
+        },
         "signals": [{k: v for k, v in s.items() if k != "_backtest"} for s in signals],
         "notes": [
             "因子方向取验证器实跑的 direction_used，不是字典声明值",
@@ -449,6 +662,8 @@ def run(
             "净值按日推进，持股当日无收益（退市/缺失）从当日分母剔除，不补 0",
             "调仓日选股、次日起计收益（t 日新名单从 t+1 才赚钱，成本记在 t 日），防偷看未来",
             "基准为面板 index_return 复利；策略/基准年化都在 summary 里，别拿总收益相减当年化超额",
+            "composite_icir* 三套的权重只用训练期（至 train_end）ICIR 估，样本外没参与定权重；只看样本外表现",
+            "训练期 IC/ICIR 用的是 10 日远期收益（每票 close 往前 shift 10 天），与调仓间隔一致",
         ],
     }
     (out_dir / "strategy_summary.json").write_text(
@@ -492,6 +707,9 @@ def run(
                 "failed_gates": s["failed_gates"],
                 "direction_used": s["direction_used"],
                 "gate_net_annualized": s["gate_net_annualized"],
+                "weights": s.get("weights") or {},
+                "weight_rule": s.get("weight_rule"),
+                "dropped_duplicates": s.get("dropped_duplicates") or [],
                 "full": {
                     k: s["full"].get(k)
                     for k in (

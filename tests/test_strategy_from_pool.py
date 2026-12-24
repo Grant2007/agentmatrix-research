@@ -20,9 +20,12 @@ import yaml
 
 from scripts.build_strategy_from_pool import (
     backtest,
+    build_weight_schemes,
     eligible_panel,
     orientation,
     run,
+    training_ic_table,
+    weighted_score,
     yearly_table,
 )
 
@@ -120,16 +123,18 @@ def test_run_emits_every_signal_and_both_composites(tmp_path: Path) -> None:
         stride=20,
     )
     names = [s["name"] for s in summary["signals"]]
-    assert names == [
+    assert names[:4] == [
         "syn_good",
         "syn_mirror",
         "composite_validated_pool",
         "composite_pool",
     ]
+    # v2 三套「先挑再合」方案也必须在（顺序固定：icir / icir_dedup / icir_top3）
+    assert names[4:] == ["composite_icir", "composite_icir_dedup", "composite_icir_top3"]
     for signal in summary["signals"]:
         assert signal["full"]["observations"] > 0
         assert signal["oos"]["observations"] > 0
-    assert summary["headline_signal"] == "composite_pool"
+    assert summary["headline_signal"] == "composite_icir_dedup"
     out = tmp_path / "out"
     assert (out / "strategy_metrics.csv").is_file()
     assert (out / "strategy_brief.json").is_file()
@@ -212,3 +217,63 @@ def test_same_signal_flips_with_direction(tmp_path: Path) -> None:
     # 漂移按代码序递增 → 正方向（买高分的）该赢，反方向该输
     assert pos["metrics"]["total_return"] > neg["metrics"]["total_return"]
     assert pos["metrics"]["total_return"] > 0.0
+
+
+# ── v2：先挑因子、再按权重合成 ─────────────────────────────────────────────────
+
+def test_training_ic_only_looks_at_train_window(tmp_path: Path) -> None:
+    """训练期截止日之后的因子/价格怎么改，训练期 IC 都不能变（否则就是偷看样本外）。"""
+    panel_path, factor_path, _pool, _cfg = _write_inputs(tmp_path)
+    frame = _indexed_frame(panel_path, factor_path)
+    baseline = training_ic_table(frame, ["syn_good"], {"syn_good": 1}, train_end="2018-06-29")
+    assert "syn_good" in baseline["factors"]
+    entry = baseline["factors"]["syn_good"]
+    assert entry["train_days"] > 0
+    assert baseline["train_end"] == "2018-06-29"
+    # 把 7 月之后的价格全部乘以 3（样本外彻底变样），训练期 IC 必须一字不动
+    mutated = frame.copy()
+    late = mutated.index.get_level_values("date") > pd.Timestamp("2018-06-29")
+    mutated.loc[late, "close"] = mutated.loc[late, "close"] * 3.0
+    again = training_ic_table(mutated, ["syn_good"], {"syn_good": 1}, train_end="2018-06-29")
+    assert again["factors"]["syn_good"]["ic_train"] == pytest.approx(entry["ic_train"], abs=1e-9)
+
+
+def test_dedupe_keeps_only_the_higher_icir_duplicate() -> None:
+    """横截面秩相关 ≥0.95 的两条，只能留 ICIR 高的那条（否则同一个因子给两份权重）。"""
+    ic = {
+        "factors": {
+            "cheap": {"name": "cheap", "icir_train": 0.05},
+            "good": {"name": "good", "icir_train": 0.30},
+            "losing": {"name": "losing", "icir_train": -0.20},
+        },
+        "cross_section_corr": {"cheap": {"good": 0.998}, "good": {"cheap": 0.998}},
+    }
+    schemes = build_weight_schemes(ic, ["cheap", "good", "losing"])
+    assert schemes["equal"]["members"] == ["cheap", "good", "losing"]
+    # ICIR 加权：负 ICIR 的权重必须为 0
+    assert "losing" not in schemes["icir"]["members"]
+    assert schemes["icir"]["weights"]["cheap"] < schemes["icir"]["weights"]["good"]
+    # 去重后只剩 good（cheap 被丢，且记下是谁丢了谁）
+    assert schemes["icir_dedup"]["members"] == ["good"]
+    dropped = schemes["icir_dedup"]["dropped_duplicates"]
+    assert dropped and dropped[0]["dropped"] == "cheap" and dropped[0]["kept"] == "good"
+    # 权重加起来必须是 1（归一化）
+    for name in ("equal", "icir", "icir_dedup", "icir_top3"):
+        total = sum(schemes[name]["weights"].values())
+        assert total == pytest.approx(1.0, abs=1e-4), name
+
+
+def test_weighted_score_renormalises_over_present_factors() -> None:
+    """缺因子的票，按「有值的那些因子」重新归一 —— 不是把缺的当 0 拖低分数。"""
+    index = pd.MultiIndex.from_product(
+        [pd.to_datetime(["2020-01-02"]), ["A", "B"]], names=["date", "code"]
+    )
+    frame = pd.DataFrame({"syn_a": [1.0, 1.0], "syn_b": [np.nan, 1.0]}, index=index)
+    frame = frame.rename(columns={"syn_a": "_o_a", "syn_b": "_o_b"})
+    score = weighted_score(frame, {"a": 0.5, "b": 0.5})
+    # A 只有 a 有值 → 归一后仍是 1.0；若把 b 当 0 会算成 0.5
+    assert score.loc[(pd.Timestamp("2020-01-02"), "A")] == pytest.approx(1.0)
+    assert score.loc[(pd.Timestamp("2020-01-02"), "B")] == pytest.approx(1.0)
+    # 全空则给 NaN，而不是 0
+    empty = pd.DataFrame({"_o_a": [np.nan, np.nan]}, index=index)
+    assert weighted_score(empty, {"a": 1.0}).isna().all()
