@@ -307,6 +307,49 @@ def test_neutralize_market_requires_market_value_column() -> None:
         neutralize_market(frame, pd.Series([0.1, 0.2], index=index))
 
 
+def test_neutralize_by_multiple_features_is_orthogonal_to_each() -> None:
+    """廿八期：一次剔多条风格（波动率/换手率/估值）→ 残差对每条都正交，且信号没被洗光。
+
+    逐日回归同一批票：残差与每条暴露的横截面相关必须 ≈0（否则中性化没做干净），
+    同时与「未被暴露解释的那部分信号」保持高相关（否则是把整个信号抹平了）。
+    """
+    from scripts.build_strategy_from_pool import neutralize
+
+    dates = pd.to_datetime(["2020-01-02", "2020-01-03"])
+    codes = [f"C{i:03d}" for i in range(60)]
+    index = pd.MultiIndex.from_product([dates, codes], names=["date", "code"])
+    rng = np.random.default_rng(11)
+    n = len(index)
+    vol = rng.normal(0.02, 0.01, n)
+    turnover = rng.normal(0.5, 0.2, n)
+    value = rng.normal(0.0, 1.0, n)
+    signal = 2.0 * vol - 1.0 * turnover + 0.5 * value + rng.normal(0, 0.1, n)
+    frame = pd.DataFrame({"v": vol, "t": turnover}, index=index)
+    score = pd.Series(signal, index=index)
+    feats = {"vol": frame["v"], "turnover": frame["t"], "value": pd.Series(value, index=index)}
+
+    resid = neutralize(frame, score, feats)
+    assert resid.notna().all()
+    by_day = resid.groupby(level="date")
+    for day in dates:
+        r = resid.xs(day, level="date").to_numpy()
+        for name, series in feats.items():
+            x = series.xs(day, level="date").to_numpy()
+            assert abs(np.corrcoef(r, x)[0, 1]) < 1e-6, name
+    # 残差不应被抹平成常数
+    assert resid.groupby(level="date").std().min() > 0.01
+
+
+def test_neutralize_no_features_is_identity() -> None:
+    """没有要剔的风格 → 原样返回（别把打分改掉）。"""
+    from scripts.build_strategy_from_pool import neutralize
+
+    index = pd.MultiIndex.from_product([pd.to_datetime(["2020-01-02"]), ["A", "B"]], names=["date", "code"])
+    score = pd.Series([1.5, -2.5], index=index)
+    out = neutralize(pd.DataFrame(index=index), score, {})
+    assert out.equals(score)
+
+
 def test_weighted_score_renormalises_over_present_factors() -> None:
     """缺因子的票，按「有值的那些因子」重新归一 —— 不是把缺的当 0 拖低分数。"""
     index = pd.MultiIndex.from_product(

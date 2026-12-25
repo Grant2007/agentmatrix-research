@@ -61,6 +61,7 @@ PANEL_COLUMNS = [
     "date", "code", "close", "volume", "is_st", "is_suspended",
     "limit_up", "limit_down", "listed_date", "de_listed_date", "index_return",
     "float_mkt_cap", "mkt_cap",
+    "turnover_rate", "pb", "pe_ttm", "ps_ttm",
 ]
 
 
@@ -129,11 +130,42 @@ def build_signal_frame(
 
     frame = panel.copy()
     frame["daily_return"] = frame.groupby("code")["close"].pct_change()
-    wanted = ["close", "index_return", "daily_return", "float_mkt_cap", "mkt_cap"]
+    wanted = ["close", "index_return", "daily_return", "float_mkt_cap", "mkt_cap",
+              "turnover_rate", "pb", "pe_ttm", "ps_ttm"]
     available = [c for c in wanted if c in frame.columns]
     indexed = frame.set_index(["date", "code"])[available]
     merged = indexed.join(wide, how="left").sort_index()
-    return merged
+    return with_neutralizer_features(merged)
+
+
+def with_neutralizer_features(frame: pd.DataFrame) -> pd.DataFrame:
+    """廿八期：给中性化准备三列特征（都不用补外部数据）。
+
+    - `_x_vol`：过去 20 日收益标准差（`min_periods=15`，与 20 日换仓同量级）
+    - `_x_mv`：log(流通市值)，价格尺度才线性可比
+    - `_x_value`：pb / pe_ttm / ps_ttm 三个估值方向的等权 rank 百分位
+      （越低越便宜 → 取负号后越大越便宜，中性化时一次回归掉整条估值轴）
+    """
+    out = frame.copy()
+    out["_x_vol"] = (
+        out.groupby(level="code")["daily_return"]
+        .transform(lambda s: s.rolling(20, min_periods=15).std())
+    )
+    if "float_mkt_cap" in out.columns:
+        mv = pd.to_numeric(out["float_mkt_cap"], errors="coerce")
+        out["_x_mv"] = np.log(mv.where(mv > 0))
+    if "turnover_rate" in out.columns:
+        tr = pd.to_numeric(out["turnover_rate"], errors="coerce")
+        out["_x_turnover"] = tr.groupby(level="date").rank(pct=True)
+    cheap = []
+    for col in ("pb", "pe_ttm", "ps_ttm"):
+        if col in out.columns:
+            vals = pd.to_numeric(out[col], errors="coerce")
+            vals = vals.where(vals > 0)
+            cheap.append(-vals.groupby(level="date").rank(pct=True))
+    if cheap:
+        out["_x_value"] = pd.concat(cheap, axis=1).mean(axis=1, skipna=True)
+    return out
 
 
 def orientation(signals: list[dict]) -> dict[str, int]:
@@ -327,24 +359,72 @@ def neutralize_market(
         raise KeyError(f"panel has no {mv_column} column; cannot neutralize by market value")
     mv = pd.to_numeric(frame[mv_column], errors="coerce")
     log_mv = np.log(mv.where(mv > 0))
-    work = pd.DataFrame(
-        {"y": score.to_numpy(dtype=float), "x": log_mv.to_numpy(dtype=float)},
-        index=frame.index,
-    )
-    work = work[np.isfinite(work["y"]) & np.isfinite(work["x"])]
+    return neutralize(frame, score, {"_x_mv": log_mv})
+
+
+# 廿八期：可中性化的风格暴露 —— 键 = 命令行/报告里用的名字，值 = 用来回归的特征列
+NEUTRALIZERS: dict[str, str] = {
+    "mv": "_x_mv",        # log 流通市值
+    "vol": "_x_vol",      # 20 日收益标准差（低波动暴露）
+    "turnover": "_x_turnover",  # 换手率横截面百分位
+    "value": "_x_value",  # pb/pe/ps 估值轴（越便宜越大）
+}
+
+
+def neutralize(
+    frame: pd.DataFrame, score: pd.Series, features: dict[str, pd.Series]
+) -> pd.Series:
+    """逐日横截面 OLS 取残差：一次剔掉多条风格暴露（可单条、可多条一起）。
+
+    y = a + Σ b_k·x_k + resid，残差 resid 就是中性化后的打分。
+    实现要点（为什么长这样）：
+    - 每个交易日单独回归 → 风格暴露随时间变（2020 年偏大市值、2025 年偏低波动）也能跟上；
+    - 用残差而不是「减均值/除标准差」→ 只剔掉线性相关那部分，因子自身的排序信息保留；
+    - 特征缺失的票不参与回归但也不给分（NaN），宁可当日少选几只，不要填 0 凑数；
+    - 某条特征当天常数（sxx=0）→ 分母为 0，该条自然退化成 0 权重，不会炸。
+    """
+    if not features:
+        return score
+    work = pd.DataFrame({"y": score.to_numpy(dtype=float)}, index=frame.index)
+    for name, series in features.items():
+        work[name] = series.to_numpy(dtype=float)
+    work = work[np.isfinite(work).all(axis=1)]
     if work.empty:
         return pd.Series(np.nan, index=frame.index)
+
     dates = work.index.get_level_values("date")
-    g = work.groupby(level="date")
-    dx = work["x"] - g["x"].transform("mean")
-    dy = work["y"] - g["y"].transform("mean")
-    sxx = (dx * dx).groupby(dates).transform("sum")
-    sxy = (dx * dy).groupby(dates).transform("sum")
-    beta = sxy / sxx.where(sxx > 0)
-    resid = (dy - beta * dx).fillna(dy)
+    cols = list(features)
+    groups = work.groupby(level="date")
+    y = work["y"] - groups["y"].transform("mean")
+    resid = y.copy()
+    for col in cols:
+        x = work[col] - groups[col].transform("mean")
+        # 单条回归（逐日）：与「多元一起回归」在只剔一条时等价，多条时按顺序残差化
+        sxx = (x * x).groupby(dates).transform("sum")
+        sxy = (x * resid).groupby(dates).transform("sum")
+        beta = sxy / sxx.where(sxx > 0)
+        resid = resid - beta * x
+    # 若有两条以上特征，上面是顺序正交化（Gram-Schmidt），残差与先剔除者仍正交 →
+    # 报告里要求「与每条暴露相关≈0」，故再跑一遍联合 OLS 让残差对全部特征正交。
+    if len(cols) > 1:
+        resid = _ols_residual_by_day(work, cols)
     out = pd.Series(np.nan, index=frame.index)
     out.loc[resid.index] = resid.to_numpy(dtype=float)
     return out
+
+
+def _ols_residual_by_day(work: pd.DataFrame, cols: list[str]) -> pd.Series:
+    """逐日多特征 OLS 残差（闭式解，numpy lstsq，逐日只几十到几百只）。"""
+    y = work["y"].to_numpy(dtype=float)
+    X = work[cols].to_numpy(dtype=float)
+    resid = np.full(len(work), np.nan)
+    dates = work.index.get_level_values("date")
+    for day in pd.unique(dates):
+        pos = np.flatnonzero(dates == day)
+        design = np.column_stack([np.ones(len(pos)), X[pos]])
+        coef, *_ = np.linalg.lstsq(design, y[pos], rcond=None)
+        resid[pos] = y[pos] - design @ coef
+    return pd.Series(resid, index=work.index)
 
 
 def cross_section_scores(frame: pd.DataFrame, names: list[str], sign: dict[str, int]) -> pd.DataFrame:
@@ -523,6 +603,7 @@ def run(
     stride: int | None = None,
     start: str | None = None,
     neutralize_mv: bool = False,
+    neutralize_by: Sequence[str] | None = None,
 ) -> dict:
     entries, near_pass = load_pool(pool_path)
     pool = entries + near_pass
@@ -552,11 +633,29 @@ def run(
     oriented = cross_section_scores(frame, [e["name"] for e in pool], sign)
     frame = frame.join(oriented.add_prefix("_o_"))
 
+    # 实际生效的中性化维度：老开关 --neutralize-mv 等价于 --neutralize-by mv
+    active_neutralizers: list[str] = list(neutralize_by or ())
+    if neutralize_mv and "mv" not in active_neutralizers:
+        active_neutralizers.insert(0, "mv")
+    for name in active_neutralizers:
+        if name not in NEUTRALIZERS:
+            raise KeyError(f"unknown neutralizer {name!r}; choose from {sorted(NEUTRALIZERS)}")
+
     def finalize(raw: pd.Series) -> pd.Series:
-        """廿七期：可选的市值中性化（逐日对 log 流通市值回归取残差）。"""
-        if not neutralize_mv:
+        """廿七/廿八期：可选的中性化（逐日横截面把打分对这些风格特征回归取残差）。
+
+        `--neutralize-mv` 是廿七期的老开关（只剔市值），等价于 `--neutralize-by mv`；
+        廿八期新增 `--neutralize-by`，可一次给多个（如 vol turnover value）。
+        """
+        if not active_neutralizers:
             return raw
-        return neutralize_market(frame, raw, mv_column=MARKET_VALUE_COLUMN)
+        columns: dict[str, pd.Series] = {}
+        for name in active_neutralizers:
+            column = NEUTRALIZERS[name]  # 未知名字直接 KeyError，别静默跳过
+            if column not in frame.columns:
+                raise KeyError(f"neutralize feature {name!r} needs column {column} in frame")
+            columns[name] = frame[column]
+        return neutralize(frame, raw, columns)
 
     entry_names = [e["name"] for e in entries]
     signals: list[dict] = []
@@ -729,6 +828,7 @@ def run(
         "stride": stride,
         "neutralize_market_value": bool(neutralize_mv),
         "market_value_column": MARKET_VALUE_COLUMN if neutralize_mv else None,
+        "neutralize_by": list(active_neutralizers),
         "training_ic": ic,
         "weight_schemes": {
             k: {kk: vv for kk, vv in v.items() if kk != "members"}
@@ -777,6 +877,7 @@ def run(
         "universe": summary["universe"],
         "cost": summary["cost"],
         "neutralize_market_value": bool(neutralize_mv),
+        "neutralize_by": list(active_neutralizers),
         "notes": summary["notes"],
         "signals": [
             {
@@ -837,6 +938,9 @@ def main() -> int:
     parser.add_argument("--start", default=None)
     parser.add_argument("--neutralize-mv", action="store_true",
                         help="廿七期：逐日对 log(流通市值) 回归取残差（市值中性化）")
+    parser.add_argument("--neutralize-by", nargs="*", default=None,
+                        choices=sorted(NEUTRALIZERS),
+                        help="廿八期：要剔掉的风格暴露，可选 mv/vol/turnover/value，可多个")
     args = parser.parse_args()
     summary = run(
         pool_path=Path(args.pool),
@@ -848,6 +952,7 @@ def main() -> int:
         stride=args.stride,
         start=args.start,
         neutralize_mv=args.neutralize_mv,
+        neutralize_by=args.neutralize_by,
     )
     print(
         "signals={} headline={} out={}".format(

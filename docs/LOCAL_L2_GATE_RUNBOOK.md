@@ -184,6 +184,19 @@ $PY scripts/review_triage.py                  # 不在 pipeline 内，必须手�
   → 下一步应做 **波动率/换手率/估值中性化**（面板有 `turnover_rate`，波动率用 20 日收益标准差），
   市值这条不用再花时间。护栏 2 条（残差与 log 市值相关≈0 / 缺市值列必须报错），
   `tests/test_strategy_from_pool.py` **10 passed**。详见 **`docs/MARKET_NEUTRALIZATION.md`**。
+- 2026-12-25 廿八期（风格中性化四版：波动率/换手率/估值/四条一起）：把廿七期的市值中性化抽成通用
+  `neutralize()`，新增 `--neutralize-by {mv,vol,turnover,value}`（可多个，逐日横截面联合 OLS 取残差；
+  `--neutralize-mv` 保留＝`--neutralize-by mv`）。四条特征都用面板现有列算，**不补外部数据**：
+  `mv`=log 流通市值、`vol`=20 日收益标准差、`turnover`=换手率横截面百分位、`value`=PB/PE/PS 百分位均值。
+  产物 `runtime/l2/neutral_scan/{vol,turnover,value,vol_turnover_value_mv}/`（`strategy_brief.json`
+  有 `neutralize_by` 字段），**正式 `strategy_run/` 未动**。
+  **结论：2025 年确实是风格问题，但中性化只止血、不解毒**——头部信号 2025 年超额
+  基线 −14.62% → 剔换手率 −6.16% / 剔波动率 −8.71% / **四条一起 −4.56%**；
+  可样本外仍为负（最好四条一起 **−0.42%**，原 −2.28%；单剔波动率反而 −2.69%），
+  训练段代价不小（2024 +19.47%→+10.11%）。持仓暴露核验：被剔特征分位从 0.35–0.44 回到 0.49–0.54
+  （确实中立了）；剔一条会把重叠特征也推走（低波动与低换手高度重叠），故四条一起才把六列拉回 0.5。
+  → 下一步＝**权重滚动重估**（廿六期就列出、至今未做），再不行才补新数据维度。
+  `tests/test_strategy_from_pool.py` **12 passed**。详见 **`docs/STYLE_NEUTRALIZATION.md`**。
 - `std_status` **88 ok / 9 partial / 3 unmapped / 35 placeholder**。
 - 2026-12-24 二十一期（第 ⑧ 环「拼成策略」）：`scripts/build_strategy_from_pool.py` 把合格因子池
   拼成 top50 多长组合并回测（10 日换仓、来回 3bp），产物落 `runtime/l2/strategy_run/`，
