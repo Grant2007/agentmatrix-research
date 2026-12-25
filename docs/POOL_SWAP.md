@@ -92,8 +92,11 @@ $PY scripts/build_strategy_from_pool.py \
 ## 这个池子是什么、不是什么
 
 - **不是**「八门全过」的合格池（那个仍是 `n=2`，没动）。
-- 它是**策略候选库**：从 54 条有因子值的因子里、按训练期排名挑的 16 条，**未经八门**。
-- 照旧的两套视图并行：`qualified_pool.json`（八门）＋ 本文的 `pool_scan/pool_*.json`（策略候选）。
+- 它是**策略候选库**：从 54 条有因子值的因子里、按训练期排名挑的 16 条。
+  这 16 条**都跑过八门、0 条全过**（卡 `residual_ic` 14 条、`cost_adjusted_return` 14 条、
+  `rank_ic` 4 条、`coverage` 2 条、`style_r2` 1 条）—— 所以「进因子库要过八门」这条门槛
+  在这里是**已经跑过、没通过**，不是「还没验」。
+- 照旧的两套视图并行：`qualified_pool.json`（八门全过）＋ 本文的 `pool_scan/pool_*.json`（策略候选）。
 
 ## 怎么复核
 
