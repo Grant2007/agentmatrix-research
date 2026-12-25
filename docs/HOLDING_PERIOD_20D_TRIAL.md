@@ -81,12 +81,20 @@ $PY -m research_core.factor_lab.cli validate-batch \
   --segment oos --output-dir runtime/l2/batch_run_32
 ```
 
-> 注：20 日口径的结果**还没有**写回字典 —— 字典里的 `gate_validation` 仍是 10 日正式口径。
-> 要不要把正式口径整体切到 20 日，是下一步要定的口径决策（见下）。
+> 注（廿四期已落实）：正式口径**已切到 20 日**。`qfs/factor-db/scripts/apply_gate_results.py`
+> 的 `OFFICIAL_CONFIGS` 白名单 = (`validation_gates_h20.yaml`, `validation_gates_h20_wq.yaml`)，
+> 默认合并这两批（48 + 6 = 54 条）写进 `factor_dict.json` 的 `gate_validation`，
+> `source` 字段写明 `primary_horizon=20`。10 日的目录与批次完整保留，可切回。
+> 结果：字典 `statuses = rejected 83 / needs_human_review 53 / qualified_candidate 2 / reference_only 3`，
+> 合格池 n=2（`lex_trend_strength`、`wq_alpha44`），近过候选 13 条。
 
-## 下一步待定（需要拍板）
+## 已定：正式口径 = 20 日（2026-12-25 廿四期）
 
-1. **正式口径选 10 日还是 20 日？** 20 日把 `lex_trend_strength` 救活了（净 +6.72%），
-   但把原来唯一合格的 `nret_20` 弄没了。要么承认「合格因子取决于口径、两个都看」，
-   要么把口径固定成一个再谈合格名单。
-2. 若定 20 日：需要重跑全部 54 条并把字典的 `gate_validation` 整体换成 20 日口径。
+1. 为什么选 20 日：我们做的是**中低频**（日频因子 + 每 20 个交易日换仓），
+   20 日口径下合格池从 1 条（`nret_20`，扣费年化仅 +0.70%）变成 2 条，
+   其中 `lex_trend_strength` 扣费年化 **+6.72%**，收益更实在。
+2. 代价已如实记录：`nret_20` 在 20 日口径下不再合格（净 −18.47%，成本门与回撤波动门失败），
+   字典里它已从 `qualified_candidate` 降级为 `needs_human_review`（`downgraded=1`）。
+3. 两批合并写回是必须的：6 条 Alpha101 / 24 月动量因窗口预热需 `train_start=2020-01-06`，
+   走 `h20_wq` 那批；只读一批会漏 6 条（护栏测试 `test_official_batches_merge_all_gated_factors`）。
+

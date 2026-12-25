@@ -135,6 +135,18 @@ $PY scripts/review_triage.py                  # 不在 pipeline 内，必须手�
   详见 **`docs/HOLDING_PERIOD_20D_TRIAL.md`**。注意：`apply_gate_results.py` 已改成默认只认
   `configuration_file == validation_gates.yaml` 的批次，否则试验批会覆盖正式标签；20 日结果
   尚未写回字典（待口径拍板）。
+- 2026-12-25 廿四期（**正式口径 = 20 日**，已落地）：`apply_gate_results.py` 的
+  `OFFICIAL_CONFIGS = (validation_gates_h20.yaml, validation_gates_h20_wq.yaml)`、`RUNS` 指向
+  `validation_runs_h20`；`main()` 改成**合并两批**（`batch_run_32` 48 条 + `batch_run_31` 6 条
+  = 54），`source` 写明 `primary_horizon=20`。写回后字典
+  `statuses = rejected 83 / needs_human_review 53 / qualified_candidate 2 / reference_only 3`，
+  **合格池 n=2（`lex_trend_strength`、`wq_alpha44`）**、近过候选 13 条；`nret_20`
+  从 `qualified_candidate` 降级（`downgraded=1`，20 日下净 −18.47%）。
+  `build_strategy_from_pool.py` 同步：`DEFAULT_CONFIG` 改 `validation_gates_h20.yaml`（换仓 20 日）、
+  `DEFAULT_FACTOR_FILES` 读两批因子值（`gate_inputs` + `gate_inputs_wq`），`--factor-file` 可重复传。
+  重跑策略：信号 20 条、headline `composite_icir_dedup` 全样本年化 6.22%/超额 +4.52%/回撤 29.7%、
+  **样本外仍为负超额 −2.28%**（`composite_pool` 样本外 +2.11%）。
+  护栏：`qfs/tests/test_gate_batch_selection.py` 3 条改为锁「正式白名单 + 两批合并覆盖 54 条」。
 - `std_status` **88 ok / 9 partial / 3 unmapped / 35 placeholder**。
 - 2026-12-24 二十一期（第 ⑧ 环「拼成策略」）：`scripts/build_strategy_from_pool.py` 把合格因子池
   拼成 top50 多长组合并回测（10 日换仓、来回 3bp），产物落 `runtime/l2/strategy_run/`，

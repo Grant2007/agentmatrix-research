@@ -33,6 +33,7 @@ import csv
 import json
 import sys
 from pathlib import Path
+from typing import Sequence
 
 import numpy as np
 import pandas as pd
@@ -44,9 +45,15 @@ from research_core.strategy_analytics.performance import analyze_window  # noqa:
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_POOL = Path(r"C:\QuantResearch\qfs\factor-db\exports\qualified_pool.json")
-DEFAULT_FACTOR_FILE = REPO_ROOT / "runtime" / "l2" / "gate_inputs" / "factor_values.parquet"
+# 2026-12-25 廿四期：因子值分两个文件 —— 48 条基线 + 6 条 Alpha101/24 月动量
+DEFAULT_FACTOR_FILES = (
+    REPO_ROOT / "runtime" / "l2" / "gate_inputs" / "factor_values.parquet",
+    REPO_ROOT / "runtime" / "l2" / "gate_inputs_wq" / "factor_values.parquet",
+)
+DEFAULT_FACTOR_FILE = DEFAULT_FACTOR_FILES[0]      # 保留旧名字，单文件调用方仍可用
 DEFAULT_PANEL = REPO_ROOT / "runtime" / "l2" / "validation_panel.parquet"
-DEFAULT_CONFIG = REPO_ROOT / "configs" / "validation_gates.yaml"
+# 与正式口径（20 日）对齐：换仓间隔从这个配置读，别再硬读 10 日的 validation_gates.yaml
+DEFAULT_CONFIG = REPO_ROOT / "configs" / "validation_gates_h20.yaml"
 DEFAULT_OUT = REPO_ROOT / "runtime" / "l2" / "strategy_run"
 
 MIN_LISTING_DAYS = 120
@@ -92,11 +99,26 @@ def eligible_panel(panel: pd.DataFrame) -> pd.DataFrame:
 
 
 def build_signal_frame(
-    factor_file: Path, names: list[str], panel: pd.DataFrame
+    factor_files: Path | Sequence[Path], names: list[str], panel: pd.DataFrame
 ) -> pd.DataFrame:
-    """宽表：index=(date, code)，列=因子值 + close + index_return + daily_return。"""
-    table = pq.read_table(factor_file, filters=[("factor_name", "in", names)])
-    long = table.to_pandas()
+    """宽表：index=(date, code)，列=因子值 + close + index_return + daily_return。
+
+    2026-12-25 廿四期：因子值现在分布在两个文件里 —— 48 条基线在 `gate_inputs/`，
+    6 条 Alpha101/24 月动量在 `gate_inputs_wq/`（train_start 挪 2 天那批）。
+    只读一个文件会让新进池的因子（wq_alpha44）整列为空 → 悄悄退化成单因子。
+    所以接受一个路径或路径列表，逐个读、纵向拼起来。
+    """
+    if isinstance(factor_files, (str, Path)):
+        factor_files = [factor_files]
+    frames = []
+    for path in factor_files:
+        table = pq.read_table(Path(path), filters=[("factor_name", "in", names)])
+        long = table.to_pandas()
+        if not long.empty:
+            frames.append(long)
+    if not frames:
+        raise ValueError(f"no factor rows matched {names} in {list(factor_files)}")
+    long = pd.concat(frames, ignore_index=True)
     long["date"] = pd.to_datetime(long["date"]).dt.normalize().astype("datetime64[ns]")
     wide = long.pivot_table(
         index=["date", "code"], columns="factor_name", values="value", aggfunc="first"
@@ -453,7 +475,7 @@ def yearly_table(curve: list[dict]) -> list[dict]:
 def run(
     *,
     pool_path: Path = DEFAULT_POOL,
-    factor_file: Path = DEFAULT_FACTOR_FILE,
+    factor_file: Path | Sequence[Path] | None = None,
     panel_path: Path = DEFAULT_PANEL,
     config_path: Path = DEFAULT_CONFIG,
     out_dir: Path = DEFAULT_OUT,
@@ -471,7 +493,8 @@ def run(
     oos_start = str(config["split"]["oos_start"])
 
     panel = eligible_panel(pd.read_parquet(panel_path, columns=PANEL_COLUMNS))
-    frame = build_signal_frame(factor_file, [e["name"] for e in pool], panel)
+    factor_files = factor_file if factor_file is not None else DEFAULT_FACTOR_FILES
+    frame = build_signal_frame(factor_files, [e["name"] for e in pool], panel)
     sign = orientation(pool)
 
     dates = np.array(sorted(frame.index.get_level_values("date").unique()))
@@ -636,7 +659,10 @@ def run(
     summary = {
         "methodology": "rank_pct_equal_weight_top_n_daily_nav_v1",
         "pool_file": str(pool_path),
-        "factor_file": str(factor_file),
+        "factor_file": (
+            str(factor_files) if isinstance(factor_files, (str, Path))
+            else [str(p) for p in factor_files]
+        ),
         "panel_file": str(panel_path),
         "config_file": str(config_path),
         "headline_signal": headline["name"],
@@ -747,7 +773,8 @@ def _r(value) -> float | None:
 def main() -> int:
     parser = argparse.ArgumentParser(description="把合格因子池拼成 top-N 策略并回测")
     parser.add_argument("--pool", default=str(DEFAULT_POOL))
-    parser.add_argument("--factor-file", default=str(DEFAULT_FACTOR_FILE))
+    parser.add_argument("--factor-file", action="append", default=None,
+                        help="因子值 parquet（可重复传；默认两批：gate_inputs + gate_inputs_wq）")
     parser.add_argument("--panel-file", default=str(DEFAULT_PANEL))
     parser.add_argument("--config", default=str(DEFAULT_CONFIG))
     parser.add_argument("--out", default=str(DEFAULT_OUT))
@@ -757,7 +784,7 @@ def main() -> int:
     args = parser.parse_args()
     summary = run(
         pool_path=Path(args.pool),
-        factor_file=Path(args.factor_file),
+        factor_file=[Path(p) for p in args.factor_file] if args.factor_file else None,
         panel_path=Path(args.panel_file),
         config_path=Path(args.config),
         out_dir=Path(args.out),
