@@ -397,6 +397,18 @@ SPECS: dict[str, dict] = {
                "（min_vol_std 来自腾讯 ifzq 5 分钟线、仅 2026-06-24..08-31 近端窗口）；"
                "外层 neutralize_mv 未做（面板无行业列，与 dw_gtr 同一处理）",
     },
+    # ── 2026-12-25 三十一期：dw_rpv 收复失地（字典 4 条「能算但没跑」里唯一
+    #    只依赖面板 32 列的）。公式完整、无改写结构，仅两处降级写在 how 里 ──
+    "dw_rpv": {
+        "formula": ("ZSCORE(CORR(CLOSE - OPEN, TURNOVER, 20))"
+                    " - ZSCORE(CORR(OPEN - PREV_CLOSE, DELAY(TURNOVER, 1), 20))"),
+        "window": 20,
+        "fields": ["turnover_rate", "close", "open", "prev_close"], "direction": "positive",
+        "how": "RPV = z(CCOIV) - z(COV); CCOIV = corr_20d(close-open, intraday_turnover) → TURNOVER; "
+               "COV = corr_20d(open-prev_close, prev_turnover) → DELAY(TURNOVER,1); "
+               "面板无 call_auction_turnover 列 → 集合竞价部分按 0 处理（近似，已在 open_issues 记录）; "
+               "外层 neutralize_mv 未做（面板无行业列，与 dw_gtr / dw_utd 同处理）",
+    },
 }
 
 # ── 2026-12-24 廿二期：抓新因子补位（5 条 WorldQuant Alpha101 + 1 条长期动量）──
@@ -565,6 +577,10 @@ def _perturbed_formula(fid: str, window: int) -> str:
         # 只有 20 日窗口可动；min_vol_std/circulation_a 是日内腿，不动
         return (f"STD(MIN_VOL_STD / CIRCULATION_A, {window})"
                 f" / MEAN(MIN_VOL_STD / CIRCULATION_A, {window})")
+    if fid == "dw_rpv":
+        # 两个 corr 的窗口同源（原文同为 20 日），一起缩放
+        return (f"ZSCORE(CORR(CLOSE - OPEN, TURNOVER, {window}))"
+                f" - ZSCORE(CORR(OPEN - PREV_CLOSE, DELAY(TURNOVER, 1), {window}))")
     # ── 廿二期 6 条新因子：只动窗口参数，公式结构不动 ──
     if fid == "wq_alpha3":
         return f"-1 * RANK(CORR(RANK(OPEN), RANK(VOLUME), {window}))"
