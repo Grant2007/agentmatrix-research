@@ -140,6 +140,19 @@ PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 $PY -m pytest \
 2. **把新池写进正式口径**：要动 `qfs/factor-db/exports/qualified_pool.json`；注意它承载的是「八门全过」
    语义，另立一个「策略候选池」出口更干净（别混用同一个文件）。正式池 n=2 保持不变。
 3. **补新数据**（行业/北向/分析师预期）：解决「新池全是波动率族」这个集中度问题 —— 现在池子
-   没有基本面之外的分散来源。字典里还有 4 条 `std_in_panel=true` 但没跑过八门的（`dw_rpv`、`dw_utd`、
-   `dw_momentum_volume_adjusted`、`hibor_6cebfdfe`），可先补这一小批。
+   没有基本面之外的分散来源。字典里还有 3 条 `std_in_panel=true` 但没跑过八门的
+   （`dw_utd`、`dw_momentum_volume_adjusted`、`hibor_6cebfdfe`）。
+
+## 三十一期：`dw_rpv` 补跑（2026-12-25）
+
+原来 4 条「能算但没跑」的里，只有 `dw_rpv` 只依赖面板 32 列（`dw_utd` 缺 `min_vol_std`、
+`dw_momentum_volume_adjusted` 缺分钟行情、`hibor_6cebfdfe` 是择时非截面）。已补跑：
+
+- 新增 `SPECS["dw_rpv"]`：`ZSCORE(CORR(CLOSE-OPEN, TURNOVER, 20)) - ZSCORE(CORR(OPEN-PREV_CLOSE, DELAY(TURNOVER,1), 20))`
+  （原文 `intraday_turnover = turnover - call_auction_turnover`，面板无该列 → 集合竞价按 0；外层 `neutralize_mv` 未做，同 `dw_gtr`/`dw_utd`）
+- 新配置 `configs/validation_gates_h20_rpv.yaml`：`train_start` 挪到 **2020-02-03**（20 日滚动相关最早只能从此日起算）
+- 结果 `batch_run_33_rpv`：**8 门过 7 门、0 全过**，只卡 `cost_adjusted_return`（净年化 −5.52%）；
+  `rank_ic` 0.0213（t=5.03）、`retention` 91.2%、`coverage` 99.5%
+- 字典回写：`validation_runs_h20` 同步，正式口径**三批 54 → 55 条**；`qualified_pool.json` 的
+  `near_pass` 13 → 14 条。`OFFICIAL_CONFIGS` 与护栏测试 `tests/test_gate_batch_selection.py` 一并更新（qfs 30 passed）。
 
