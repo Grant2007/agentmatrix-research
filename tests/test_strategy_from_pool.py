@@ -263,6 +263,50 @@ def test_dedupe_keeps_only_the_higher_icir_duplicate() -> None:
         assert total == pytest.approx(1.0, abs=1e-4), name
 
 
+def test_neutralize_market_removes_size_exposure_and_keeps_ranking() -> None:
+    """市值中性化：把打分对 log(流通市值) 回归取残差。
+
+    两件事必须成立：
+    1. 残差与 log 市值的横截面相关性 ≈ 0（真的把市值暴露剔掉了）；
+    2. 纯市值打分（打分 = log 市值的线性函数）中性化后残差全为 0 —— 说明没偷留货；
+       但「与市值无关的信号」必须原样保住（不是把整个信号洗掉）。
+    """
+    from scripts.build_strategy_from_pool import neutralize_market
+
+    codes = [f"C{i:02d}" for i in range(40)]
+    index = pd.MultiIndex.from_product([pd.to_datetime(["2020-01-02"]), codes], names=["date", "code"])
+    mv = np.exp(np.linspace(np.log(1e9), np.log(1e12), len(codes)))
+    rng = np.random.default_rng(7)
+    noise = rng.normal(size=len(codes))
+    frame = pd.DataFrame({"float_mkt_cap": mv}, index=index)
+
+    # 1) 打分 = 纯市值 → 残差应为 0
+    size_score = pd.Series(np.log(mv), index=index)
+    resid = neutralize_market(frame, size_score)
+    assert np.nanmax(np.abs(resid.to_numpy())) < 1e-8
+
+    # 2) 打分 = 与市值无关的噪音 → 残差基本保住原打分（只被削掉一个自由度，相关 ≈0.99）
+    noise_score = pd.Series(noise, index=index)
+    resid2 = neutralize_market(frame, noise_score)
+    assert np.corrcoef(resid2.to_numpy(), noise)[0, 1] > 0.95
+
+    # 3) 打分 = 市值 + 噪音 → 残差与 log 市值相关性必须 ≈ 0
+    mixed = pd.Series(np.log(mv) * 3.0 + noise, index=index)
+    resid3 = neutralize_market(frame, mixed)
+    assert abs(np.corrcoef(resid3.to_numpy(), np.log(mv))[0, 1]) < 1e-8
+    assert np.corrcoef(resid3.to_numpy(), noise)[0, 1] > 0.95
+
+
+def test_neutralize_market_requires_market_value_column() -> None:
+    """面板没市值列时必须报错，而不是静默返回原打分当真做了中性化。"""
+    from scripts.build_strategy_from_pool import neutralize_market
+
+    index = pd.MultiIndex.from_product([pd.to_datetime(["2020-01-02"]), ["A", "B"]], names=["date", "code"])
+    frame = pd.DataFrame({"close": [1.0, 2.0]}, index=index)
+    with pytest.raises(KeyError):
+        neutralize_market(frame, pd.Series([0.1, 0.2], index=index))
+
+
 def test_weighted_score_renormalises_over_present_factors() -> None:
     """缺因子的票，按「有值的那些因子」重新归一 —— 不是把缺的当 0 拖低分数。"""
     index = pd.MultiIndex.from_product(

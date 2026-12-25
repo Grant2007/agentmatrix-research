@@ -172,6 +172,18 @@ $PY scripts/review_triage.py                  # 不在 pipeline 内，必须手�
   另清一条口径：简报 `oos` 是 2023-01-03 **冷启动**重建仓（−2.28%），
   用全样本 `nav_curve.csv` 在 2023 处截取（持仓延续）是 **+1.81%**；起点在 2023 年首 20
   个交易日里挪动，超额在 +1.80% ~ +2.19%（极差 0.40%）。
+- 2026-12-25 廿七期（市值中性化，检验「单一风格押注」猜测）：`build_strategy_from_pool.py` 新增
+  `--neutralize-mv`（逐日横截面把打分对 `log(float_mkt_cap)` 做一元 OLS 取残差，加在打分之后、
+  排序之前，20 条信号一视同仁），产物 `runtime/l2/strategy_run_mvneutral/`（不动 `strategy_run/`）。
+  **结论：猜测被否掉，市值中性化让信号普遍变差** ——
+  头部 `composite_icir_dedup` 全样本超额 **+4.52% → +2.87%**、样本外 **−2.28% → −3.49%**；
+  20 条里 14 条变差（样本外 13 条）、6 条变好（`mo_log_mcap` 例外 +0.97%→+3.94%）。
+  原因：**持仓根本不是小市值** —— 基线持仓流通市值分位均值 0.540（略偏大，2020 年 0.60），
+  中性化后 0.482。真正错配的是 **波动率 0.345 / 换手率 0.385 / PB 0.413（2025 年最极端）**，
+  而 2025 年全市场正是「高波动、高换手、高估值」跑赢（波动 Q5−Q1 差 2.6 个百分点/20 日）。
+  → 下一步应做 **波动率/换手率/估值中性化**（面板有 `turnover_rate`，波动率用 20 日收益标准差），
+  市值这条不用再花时间。护栏 2 条（残差与 log 市值相关≈0 / 缺市值列必须报错），
+  `tests/test_strategy_from_pool.py` **10 passed**。详见 **`docs/MARKET_NEUTRALIZATION.md`**。
 - `std_status` **88 ok / 9 partial / 3 unmapped / 35 placeholder**。
 - 2026-12-24 二十一期（第 ⑧ 环「拼成策略」）：`scripts/build_strategy_from_pool.py` 把合格因子池
   拼成 top50 多长组合并回测（10 日换仓、来回 3bp），产物落 `runtime/l2/strategy_run/`，

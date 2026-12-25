@@ -60,6 +60,7 @@ MIN_LISTING_DAYS = 120
 PANEL_COLUMNS = [
     "date", "code", "close", "volume", "is_st", "is_suspended",
     "limit_up", "limit_down", "listed_date", "de_listed_date", "index_return",
+    "float_mkt_cap", "mkt_cap",
 ]
 
 
@@ -128,7 +129,9 @@ def build_signal_frame(
 
     frame = panel.copy()
     frame["daily_return"] = frame.groupby("code")["close"].pct_change()
-    indexed = frame.set_index(["date", "code"])[["close", "index_return", "daily_return"]]
+    wanted = ["close", "index_return", "daily_return", "float_mkt_cap", "mkt_cap"]
+    available = [c for c in wanted if c in frame.columns]
+    indexed = frame.set_index(["date", "code"])[available]
     merged = indexed.join(wide, how="left").sort_index()
     return merged
 
@@ -148,6 +151,9 @@ def orientation(signals: list[dict]) -> dict[str, int]:
 # 否则就是把样本外的答案抄进模型。
 MIN_NAMES_FOR_IC = 30
 DEDUPE_CORR_THRESHOLD = 0.95
+# 廿七期市值中性化用的列：`float_mkt_cap` = close × circulation_a（流通市值，已核对 1.000 相关）。
+# 注意 `mkt_cap` 是 close × total_share（总股本），两者不能混用。
+MARKET_VALUE_COLUMN = "float_mkt_cap"
 
 
 def _rowwise_spearman(a: pd.DataFrame, b: pd.DataFrame, min_names: int | None = None) -> pd.Series:
@@ -305,6 +311,40 @@ def weighted_score(frame: pd.DataFrame, weights: dict[str, float]) -> pd.Series:
     with np.errstate(invalid="ignore", divide="ignore"):
         out = np.where(denom > 0, weighted / np.where(denom > 0, denom, 1.0), np.nan)
     return pd.Series(out, index=frame.index)
+
+
+def neutralize_market(
+    frame: pd.DataFrame, score: pd.Series, mv_column: str = "float_mkt_cap"
+) -> pd.Series:
+    """逐日横截面：把打分对 log(流通市值) 做 OLS 回归，取残差（市值中性化）。
+
+    2026-12-25 廿七期：廿六期体检发现 2025 年超额 −14.62%，但同一年 IC 仍然有效
+    → 怀疑是「单一风格押注」（组合整体押在小市值/高波动一端）。市值中性化直接检验这个怀疑：
+    每个交易日把候选股打分对 log 市值回归取残差，残差保留因子排序信息、剔掉市值方向上的线性暴露。
+    ⚠️ 面板没有行业分类列，所以只能做市值中性，做不了行业中性。
+    """
+    if mv_column not in frame.columns:
+        raise KeyError(f"panel has no {mv_column} column; cannot neutralize by market value")
+    mv = pd.to_numeric(frame[mv_column], errors="coerce")
+    log_mv = np.log(mv.where(mv > 0))
+    work = pd.DataFrame(
+        {"y": score.to_numpy(dtype=float), "x": log_mv.to_numpy(dtype=float)},
+        index=frame.index,
+    )
+    work = work[np.isfinite(work["y"]) & np.isfinite(work["x"])]
+    if work.empty:
+        return pd.Series(np.nan, index=frame.index)
+    dates = work.index.get_level_values("date")
+    g = work.groupby(level="date")
+    dx = work["x"] - g["x"].transform("mean")
+    dy = work["y"] - g["y"].transform("mean")
+    sxx = (dx * dx).groupby(dates).transform("sum")
+    sxy = (dx * dy).groupby(dates).transform("sum")
+    beta = sxy / sxx.where(sxx > 0)
+    resid = (dy - beta * dx).fillna(dy)
+    out = pd.Series(np.nan, index=frame.index)
+    out.loc[resid.index] = resid.to_numpy(dtype=float)
+    return out
 
 
 def cross_section_scores(frame: pd.DataFrame, names: list[str], sign: dict[str, int]) -> pd.DataFrame:
@@ -482,6 +522,7 @@ def run(
     top_n: int = 50,
     stride: int | None = None,
     start: str | None = None,
+    neutralize_mv: bool = False,
 ) -> dict:
     entries, near_pass = load_pool(pool_path)
     pool = entries + near_pass
@@ -492,7 +533,11 @@ def run(
     round_trip = float(config["portfolio"]["cost"]["round_trip_total"])
     oos_start = str(config["split"]["oos_start"])
 
-    panel = eligible_panel(pd.read_parquet(panel_path, columns=PANEL_COLUMNS))
+    import pyarrow.parquet as _pq
+
+    available_columns = set(_pq.read_schema(panel_path).names)
+    read_columns = [c for c in PANEL_COLUMNS if c in available_columns]
+    panel = eligible_panel(pd.read_parquet(panel_path, columns=read_columns))
     factor_files = factor_file if factor_file is not None else DEFAULT_FACTOR_FILES
     frame = build_signal_frame(factor_files, [e["name"] for e in pool], panel)
     sign = orientation(pool)
@@ -507,6 +552,12 @@ def run(
     oriented = cross_section_scores(frame, [e["name"] for e in pool], sign)
     frame = frame.join(oriented.add_prefix("_o_"))
 
+    def finalize(raw: pd.Series) -> pd.Series:
+        """廿七期：可选的市值中性化（逐日对 log 流通市值回归取残差）。"""
+        if not neutralize_mv:
+            return raw
+        return neutralize_market(frame, raw, mv_column=MARKET_VALUE_COLUMN)
+
     entry_names = [e["name"] for e in entries]
     signals: list[dict] = []
     for entry in pool:
@@ -514,7 +565,7 @@ def run(
         column = f"_o_{name}"
         if column not in frame.columns:
             continue
-        frame["_score"] = frame[column]
+        frame["_score"] = finalize(frame[column])
         full = backtest(
             frame, "_score", top_n=top_n, stride=stride,
             round_trip=round_trip, tradable_dates=window(start),
@@ -542,7 +593,7 @@ def run(
     if len(pool) > len(entry_names):
         composites.append(("composite_pool", [e["name"] for e in pool]))
     for label, members in composites:
-        frame["_score"] = frame[[f"_o_{n}" for n in members]].mean(axis=1, skipna=True)
+        frame["_score"] = finalize(frame[[f"_o_{n}" for n in members]].mean(axis=1, skipna=True))
         full = backtest(
             frame, "_score", top_n=top_n, stride=stride,
             round_trip=round_trip, tradable_dates=window(start),
@@ -580,7 +631,7 @@ def run(
         weights = scheme["weights"]
         if not weights:
             continue
-        frame["_score"] = weighted_score(frame, weights)
+        frame["_score"] = finalize(weighted_score(frame, weights))
         full = backtest(
             frame, "_score", top_n=top_n, stride=stride,
             round_trip=round_trip, tradable_dates=window(start),
@@ -676,6 +727,8 @@ def run(
         "cost": {"round_trip_total": round_trip, "applied_as": "turnover * round_trip_total"},
         "top_n": top_n,
         "stride": stride,
+        "neutralize_market_value": bool(neutralize_mv),
+        "market_value_column": MARKET_VALUE_COLUMN if neutralize_mv else None,
         "training_ic": ic,
         "weight_schemes": {
             k: {kk: vv for kk, vv in v.items() if kk != "members"}
@@ -723,6 +776,7 @@ def run(
         "segment_definition": summary["segment_definition"],
         "universe": summary["universe"],
         "cost": summary["cost"],
+        "neutralize_market_value": bool(neutralize_mv),
         "notes": summary["notes"],
         "signals": [
             {
@@ -781,6 +835,8 @@ def main() -> int:
     parser.add_argument("--top-n", type=int, default=50)
     parser.add_argument("--stride", type=int, default=None)
     parser.add_argument("--start", default=None)
+    parser.add_argument("--neutralize-mv", action="store_true",
+                        help="廿七期：逐日对 log(流通市值) 回归取残差（市值中性化）")
     args = parser.parse_args()
     summary = run(
         pool_path=Path(args.pool),
@@ -791,6 +847,7 @@ def main() -> int:
         top_n=args.top_n,
         stride=args.stride,
         start=args.start,
+        neutralize_mv=args.neutralize_mv,
     )
     print(
         "signals={} headline={} out={}".format(
