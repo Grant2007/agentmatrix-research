@@ -147,6 +147,13 @@ $PY scripts/review_triage.py                  # 不在 pipeline 内，必须手�
   重跑策略：信号 20 条、headline `composite_icir_dedup` 全样本年化 6.22%/超额 +4.52%/回撤 29.7%、
   **样本外仍为负超额 −2.28%**（`composite_pool` 样本外 +2.11%）。
   护栏：`qfs/tests/test_gate_batch_selection.py` 3 条改为锁「正式白名单 + 两批合并覆盖 54 条」。
+- 2026-12-25 廿五期（换仓周期敏感性扫描 5/10/20 天）：只拧 `--stride`，其余全不动，产物落
+  `runtime/l2/stride_scan/s5|s10|s20/`（不覆盖 `strategy_run/`）。**结果三档单调**：
+  headline `composite_icir_dedup` 全样本超额 −8.00% / +1.46% / +4.52%，样本外 −8.63% /
+  −3.85% / −2.28%；`composite_pool` 样本外 −2.70% / +0.63% / +2.11%。从净净值曲线实测累计成本
+  为 58.96% / 33.34% / 18.41%（5 天档扣费前年化 +2.62% 但扣费后 −6.30%，纯被成本吃光）。
+  结论：20 天不是拍的，单调性说明还能往上试（30/40/60 天，未做）。详见
+  **`docs/STRIDE_SENSITIVITY_SCAN.md`**。
 - `std_status` **88 ok / 9 partial / 3 unmapped / 35 placeholder**。
 - 2026-12-24 二十一期（第 ⑧ 环「拼成策略」）：`scripts/build_strategy_from_pool.py` 把合格因子池
   拼成 top50 多长组合并回测（10 日换仓、来回 3bp），产物落 `runtime/l2/strategy_run/`，
