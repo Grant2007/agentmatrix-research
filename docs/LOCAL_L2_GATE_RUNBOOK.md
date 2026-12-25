@@ -197,6 +197,19 @@ $PY scripts/review_triage.py                  # 不在 pipeline 内，必须手�
   （确实中立了）；剔一条会把重叠特征也推走（低波动与低换手高度重叠），故四条一起才把六列拉回 0.5。
   → 下一步＝**权重滚动重估**（廿六期就列出、至今未做），再不行才补新数据维度。
   `tests/test_strategy_from_pool.py` **12 passed**。详见 **`docs/STYLE_NEUTRALIZATION.md`**。
+- 2026-12-25 廿九期（权重滚动重估三档窗口）：新增 `daily_ic_frame()`（每日横截面 RankIC，口径同
+  `training_ic_table`）、`rolling_weights()`（每调仓日用最近 window 天、且**已等满 lag=stride 天**的 ICIR
+  定权重，ICIR≤0 记 0、逐行归一）、`weighted_score_series()`（权重按日变的合成打分，预热期给 NaN
+  **不回退等权**）；CLI `--rolling-weights --rolling-window --rolling-min-days`；产物落
+  `runtime/l2/rolling_scan/{base,w126,w504}/`（多一份 `rolling_weights.csv`），**正式 `strategy_run/` 未动**。
+  **结论：三档窗口全面不如冻结权重**——全样本/样本外超额 冻结 +4.52%/−2.28%、
+  滚动 252 +3.65%/−3.62%、滚动 126 +1.34%/−6.06%、滚动 504 +2.93%/−5.87%；
+  2025 年没被治好（冻结 −14.62%，滚动 252 更差 −18.74%，只有 504 日 −12.38%）→
+  **「权重冻在训练段」不是 2025 年亏损主因，这条也猜错了**。窗口越短越差（追最近状态是噪音）。
+  滚动 252 唯一亮点是 2026 年 −0.65%→+8.80%，代价是 2020/2021/2024 大幅变差。
+  → 四条不用补数据的改法（市值中性化/风格中性化/四条一起/权重滚动）全部试完，没有一条能让样本外转正；
+  最优仍是四条风格一起中性化 **−0.42%**；下一步只能补新数据维度（行业/北向/分析师预期）或换因子。
+  `tests/test_strategy_from_pool.py` **15 passed**。详见 **`docs/ROLLING_WEIGHTS.md`**。
 - `std_status` **88 ok / 9 partial / 3 unmapped / 35 placeholder**。
 - 2026-12-24 二十一期（第 ⑧ 环「拼成策略」）：`scripts/build_strategy_from_pool.py` 把合格因子池
   拼成 top50 多长组合并回测（10 日换仓、来回 3bp），产物落 `runtime/l2/strategy_run/`，

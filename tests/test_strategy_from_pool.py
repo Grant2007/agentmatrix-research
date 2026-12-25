@@ -307,6 +307,66 @@ def test_neutralize_market_requires_market_value_column() -> None:
         neutralize_market(frame, pd.Series([0.1, 0.2], index=index))
 
 
+def test_rolling_weights_respect_lag_and_normalise() -> None:
+    """廿九期：滚动权重必须「只用已经落袋的 IC」（lag），且每行权重和为 1、负 ICIR 记 0。
+
+    构造：因子 good 的 IC 恒为 +0.10，bad 恒为 -0.05。→ 稳态应 good=1.0、bad=0.0。
+    再看 lag：把第 300 行的 IC 改成极端值，lag 之后的若干天权重不能立刻变（防偷看未来）。
+    """
+    from scripts.build_strategy_from_pool import rolling_weights
+
+    idx = pd.date_range("2020-01-02", periods=400, freq="B")
+    ic = pd.DataFrame({"good": 0.10, "bad": -0.05}, index=idx)
+    ic.iloc[299] = [5.0, 0.0]  # 单日极端值
+
+    w = rolling_weights(ic, window=60, min_days=30, lag=20)
+    live = w.dropna(how="all")
+    # 预热期之外每行权重归一
+    assert np.allclose(live.sum(axis=1).to_numpy(), 1.0, atol=1e-9)
+    # 负 ICIR 的因子权重必须为 0
+    assert (live["bad"] == 0).all()
+    assert np.allclose(live["good"].to_numpy(), 1.0, atol=1e-9)
+
+    # lag 生效：极端值出现后 lag 天内，权重不得变化
+    row = idx.get_loc(idx[299])
+    before = w.iloc[row].to_numpy()
+    for step in range(1, 20):
+        assert np.allclose(w.iloc[row + step].to_numpy(), before, equal_nan=True), step
+    assert not np.allclose(w.iloc[row + 21].to_numpy(), before, equal_nan=True)
+
+
+def test_rolling_weights_warmup_is_nan_not_equal_weight() -> None:
+    """预热期（IC 天数不够）必须留 NaN，不能悄悄回退成等权装样子。"""
+    from scripts.build_strategy_from_pool import rolling_weights
+
+    idx = pd.date_range("2020-01-02", periods=40, freq="B")
+    rng = np.random.default_rng(7)
+    # IC 必须有波动（std≠0），否则 ICIR 恒为 NaN，测的就不是预热期而是除零了
+    ic = pd.DataFrame(
+        {"a": 0.1 + rng.normal(0, 0.02, 40), "b": 0.05 + rng.normal(0, 0.02, 40)}, index=idx
+    )
+    w = rolling_weights(ic, window=20, min_days=15, lag=10)
+    # lag=10 且 min_days=15 → 第 10+15=25 行（0-based 索引 24）才第一次算得出权重
+    assert w.iloc[:24].isna().all(axis=None)
+    assert w.iloc[24].notna().all()
+    assert w.iloc[-1].notna().all()
+
+
+def test_weighted_score_series_uses_per_date_weights() -> None:
+    """廿九期：按日权重打分 —— 权重变了，同一天的分谁高谁低也要跟着变。"""
+    from scripts.build_strategy_from_pool import weighted_score_series
+
+    dates = pd.to_datetime(["2020-01-02", "2020-01-03"])
+    index = pd.MultiIndex.from_product([dates, ["A", "B"]], names=["date", "code"])
+    frame = pd.DataFrame({"_o_a": [1.0, 0.0, 1.0, 0.0], "_o_b": [0.0, 1.0, 0.0, 1.0]}, index=index)
+    weights = pd.DataFrame({"a": [1.0, 0.0], "b": [0.0, 1.0]}, index=dates)
+
+    out = weighted_score_series(frame, weights)
+    # 第一天只有 a 有权重 → A 高分；第二天只有 b → B 高分
+    assert out.loc[(dates[0], "A")] > out.loc[(dates[0], "B")]
+    assert out.loc[(dates[1], "B")] > out.loc[(dates[1], "A")]
+
+
 def test_neutralize_by_multiple_features_is_orthogonal_to_each() -> None:
     """廿八期：一次剔多条风格（波动率/换手率/估值）→ 残差对每条都正交，且信号没被洗光。
 

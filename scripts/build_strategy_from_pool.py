@@ -328,6 +328,80 @@ def build_weight_schemes(ic: dict, names: list[str]) -> dict:
     return schemes
 
 
+def daily_ic_frame(
+    frame: pd.DataFrame,
+    names: list[str],
+    sign: dict[str, int],
+    *,
+    horizon: int = 10,
+) -> pd.DataFrame:
+    """廿九期：算**每日**的横截面 RankIC 序列（日期 × 因子），给滚动权重复用。
+
+    口径与 training_ic_table 完全一致（rank 百分位 → 乘方向 → 与 horizon 日远期收益算秩相关），
+    区别只是这里不截取训练段，而是给出全时段逐日值，之后再由 rolling_weights 决定用哪一段。
+    """
+    n_codes = int(frame.index.get_level_values("code").nunique())
+    threshold = min(MIN_NAMES_FOR_IC, max(3, n_codes // 2))
+    close = frame["close"].unstack("code").sort_index()
+    forward = close.shift(-horizon) / close - 1.0
+    columns: dict[str, pd.Series] = {}
+    for name in names:
+        if name not in frame.columns:
+            continue
+        oriented = frame[name].unstack("code").sort_index().rank(axis=1, pct=True) * sign[name]
+        columns[name] = _rowwise_spearman(oriented, forward, min_names=threshold)
+    if not columns:
+        return pd.DataFrame(index=forward.index)
+    return pd.DataFrame(columns).sort_index()
+
+
+def rolling_weights(
+    ic_daily: pd.DataFrame,
+    *,
+    window: int = 252,
+    min_days: int = 120,
+    lag: int = 20,
+) -> pd.DataFrame:
+    """廿九期：滚动重估权重 —— 每个交易日用「截至该日、且远期收益已经落袋」的 ICIR 定权重。
+
+    三条防自欺欺人的规矩：
+    - **lag**：t 日的 IC 用的是 t→t+horizon 的远期收益，必须等这 h 天走完才算得出；
+      所以 t 日只能看到 `t - lag` 及之前的 IC（lag 取 horizon，等于换仓间隔），否则是偷看未来。
+    - **window**：只看最近 window 个交易日的 ICIR（默认 252，约一年），风格变了权重跟着变。
+    - **ICIR ≤ 0 的因子权重给 0**（与冻结版 icir 规则一致），不给负权重（不做空因子）。
+    """
+    if ic_daily.empty:
+        return ic_daily
+    seen = ic_daily.shift(lag)
+    roll_mean = seen.rolling(window, min_periods=min_days).mean()
+    roll_std = seen.rolling(window, min_periods=min_days).std()
+    icir = roll_mean / roll_std.where(roll_std > 0)
+    weights = icir.where(icir > 0, 0.0)
+    total = weights.sum(axis=1)
+    return weights.div(total.where(total > 0), axis=0)
+
+
+def weighted_score_series(frame: pd.DataFrame, weights: pd.DataFrame) -> pd.Series:
+    """廿九期：权重按日变化时的合成打分（weights: index=date, columns=因子名）。
+
+    没算出来权重的日子（预热期）→ NaN，直接用不到就是当日不选股，而不是回退成等权装样子。
+    """
+    if weights.empty:
+        return pd.Series(np.nan, index=frame.index)
+    names = [c for c in weights.columns if f"_o_{c}" in frame.columns]
+    if not names:
+        return pd.Series(np.nan, index=frame.index)
+    dates = frame.index.get_level_values("date")
+    values = frame[[f"_o_{n}" for n in names]].to_numpy(dtype=float)
+    w_matrix = weights[names].reindex(dates).to_numpy(dtype=float)
+    present = np.isfinite(values)
+    weighted = np.where(present, values * w_matrix, 0.0).sum(axis=1)
+    denom = np.where(present, w_matrix, 0.0).sum(axis=1)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        out = np.where(denom > 0, weighted / np.where(denom > 0, denom, 1.0), np.nan)
+    return pd.Series(out, index=frame.index)
+
+
 def weighted_score(frame: pd.DataFrame, weights: dict[str, float]) -> pd.Series:
     """按权重合成打分：Σ w·rank / Σ w（只在**有值**的因子上归一，缺因子不补 0）。"""
     if not weights:
@@ -604,6 +678,9 @@ def run(
     start: str | None = None,
     neutralize_mv: bool = False,
     neutralize_by: Sequence[str] | None = None,
+    rolling_weights_enabled: bool = False,
+    rolling_window: int = 252,
+    rolling_min_days: int = 120,
 ) -> dict:
     entries, near_pass = load_pool(pool_path)
     pool = entries + near_pass
@@ -759,8 +836,67 @@ def run(
         )
     signals.extend(weighted_signals)
 
+    # 廿九期：权重滚动重估 —— 每个调仓日按「最近一年、且已落袋」的 ICIR 重新分配权重
+    rolling_summary: dict | None = None
+    if rolling_weights_enabled:
+        names = [e["name"] for e in pool]
+        horizon = int(config.get("forward_returns", {}).get("primary_horizon", 10))
+        ic_daily = daily_ic_frame(frame, names, sign, horizon=horizon)
+        w_series = rolling_weights(
+            ic_daily, window=rolling_window, min_days=rolling_min_days, lag=stride
+        )
+        frame["_score"] = finalize(weighted_score_series(frame, w_series))
+        full = backtest(
+            frame, "_score", top_n=top_n, stride=stride,
+            round_trip=round_trip, tradable_dates=window(start),
+        )
+        oos = backtest(
+            frame, "_score", top_n=top_n, stride=stride,
+            round_trip=round_trip, tradable_dates=window(oos_start),
+        )
+        live = w_series.dropna(how="all")
+        effective_members = sorted(set(live.columns[live.gt(0).any()]))
+        signals.append(
+            {
+                "name": "composite_icir_rolling",
+                "kind": "composite",
+                "members": effective_members,
+                "weights": {k: round(float(v), 6) for k, v in live.iloc[-1].items()} if len(live) else {},
+                "weight_rule": (
+                    f"滚动 ICIR 加权：每个调仓日只用最近 {rolling_window} 个交易日、"
+                    f"且已等满 {stride} 日的前瞻 IC（ICIR≤0 权重给 0）"
+                ),
+                "dropped_duplicates": [],
+                "in_validated_pool": False,
+                "direction_used": "positive (oriented)",
+                "failed_gates": [],
+                "gate_net_annualized": None,
+                "full": full["metrics"],
+                "oos": oos["metrics"],
+                "yearly": yearly_table(full["curve"]),
+                "_backtest": full,
+            }
+        )
+        rolling_summary = {
+            "window": int(rolling_window),
+            "min_days": int(rolling_min_days),
+            "lag": int(stride),
+            "first_weight_date": str(live.index[0])[:10] if len(live) else None,
+            "last_weights": {k: round(float(v), 4) for k, v in live.iloc[-1].items()} if len(live) else {},
+            "weight_turnover_mean": round(
+                float(live.diff().abs().sum(axis=1).mean() / 2.0), 4
+            ) if len(live) > 1 else None,
+        }
+        rolling_summary["_frame"] = live
+
+
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
+
+    # 廿九期：滚动权重曲线单独落盘（summary 里只留标量，二维表不进 JSON）
+    if rolling_summary and rolling_summary.get("_frame") is not None:
+        rolling_summary.pop("_frame").to_csv(out_dir / "rolling_weights.csv")
+        rolling_summary.pop("_frame", None)
     headline = next(
         (s for s in signals if s["name"] == "composite_icir_dedup"),
         next((s for s in signals if s["name"] == "composite_pool"),
@@ -829,6 +965,7 @@ def run(
         "neutralize_market_value": bool(neutralize_mv),
         "market_value_column": MARKET_VALUE_COLUMN if neutralize_mv else None,
         "neutralize_by": list(active_neutralizers),
+        "rolling_weights": rolling_summary,
         "training_ic": ic,
         "weight_schemes": {
             k: {kk: vv for kk, vv in v.items() if kk != "members"}
@@ -878,6 +1015,7 @@ def run(
         "cost": summary["cost"],
         "neutralize_market_value": bool(neutralize_mv),
         "neutralize_by": list(active_neutralizers),
+        "rolling_weights": rolling_summary,
         "notes": summary["notes"],
         "signals": [
             {
@@ -941,6 +1079,12 @@ def main() -> int:
     parser.add_argument("--neutralize-by", nargs="*", default=None,
                         choices=sorted(NEUTRALIZERS),
                         help="廿八期：要剔掉的风格暴露，可选 mv/vol/turnover/value，可多个")
+    parser.add_argument("--rolling-weights", action="store_true",
+                        help="廿九期：权重滚动重估（每日按最近窗口的 ICIR 重新分配权重）")
+    parser.add_argument("--rolling-window", type=int, default=252,
+                        help="廿九期：滚动窗口（交易日数，默认 252 ≈ 一年）")
+    parser.add_argument("--rolling-min-days", type=int, default=120,
+                        help="廿九期：滚动窗口最少 IC 天数（默认 120）")
     args = parser.parse_args()
     summary = run(
         pool_path=Path(args.pool),
@@ -953,6 +1097,9 @@ def main() -> int:
         start=args.start,
         neutralize_mv=args.neutralize_mv,
         neutralize_by=args.neutralize_by,
+        rolling_weights_enabled=args.rolling_weights,
+        rolling_window=args.rolling_window,
+        rolling_min_days=args.rolling_min_days,
     )
     print(
         "signals={} headline={} out={}".format(
