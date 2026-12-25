@@ -126,6 +126,15 @@ $PY scripts/review_triage.py                  # 不在 pipeline 内，必须手�
   **`docs/ROUND6_NEW_FACTORS.md`**（两个坑：`train_start` 要挪到 2020-01-06；
   `CORR/COV` 会出 ±inf 已在 `_series()` 归为 NaN）。结果：6 条全 rejected，**4 条只差成本门**
   （IC t 5.3–6.9 但扣成本亏 = 信号真、换手贵）。字典 135→141、in_panel 52→58、八门 48→54。
+- 2026-12-25 廿三期（持有期 10→20 天口径试验）：不是「高频因子」(我们全程日频、每 10 个
+  交易日换仓)。疑点只是换仓是否太频繁。只改 `primary_horizon`/`rebalance_stride` 10→20
+  （门槛、成本 3bp、五分位、切分全不动），新增 `configs/validation_gates_h20*.yaml`，
+  结果另落 `data/factor_lab/validation_runs_h20/` 不覆盖 10 日证据。`batch_run_31`(6)+
+  `batch_run_32`(48)，error=0。**结果：20 日口径下 `lex_trend_strength` 全过（净 +6.72%）+
+  `wq_alpha44` 全过（净 +0.43%）；但 10 日口径唯一合格的 `nret_20` 在 20 日反而不过。**
+  详见 **`docs/HOLDING_PERIOD_20D_TRIAL.md`**。注意：`apply_gate_results.py` 已改成默认只认
+  `configuration_file == validation_gates.yaml` 的批次，否则试验批会覆盖正式标签；20 日结果
+  尚未写回字典（待口径拍板）。
 - `std_status` **88 ok / 9 partial / 3 unmapped / 35 placeholder**。
 - 2026-12-24 二十一期（第 ⑧ 环「拼成策略」）：`scripts/build_strategy_from_pool.py` 把合格因子池
   拼成 top50 多长组合并回测（10 日换仓、来回 3bp），产物落 `runtime/l2/strategy_run/`，
