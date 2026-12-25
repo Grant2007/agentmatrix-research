@@ -210,6 +210,16 @@ $PY scripts/review_triage.py                  # 不在 pipeline 内，必须手�
   → 四条不用补数据的改法（市值中性化/风格中性化/四条一起/权重滚动）全部试完，没有一条能让样本外转正；
   最优仍是四条风格一起中性化 **−0.42%**；下一步只能补新数据维度（行业/北向/分析师预期）或换因子。
   `tests/test_strategy_from_pool.py` **15 passed**。详见 **`docs/ROLLING_WEIGHTS.md`**。
+- 2026-12-25 三十期（**换因子**，样本外超额第一次转正）：新增 `scripts/select_pool_from_ic.py`
+  （`--rule mixed|abs_ic|abs_t`，只读 `yearly_ic.csv` 的**训练期 2020–2022** 排名挑 `--top-n` 条，
+  方向取训练期 IC 符号，自动剔除 `|window=` 扰动变体），输出结构同 `qualified_pool.json` 的池子 JSON，
+  直接喂 `build_strategy_from_pool.py --pool ...`。产物 `runtime/l2/pool_scan/{pool_*.json,swap_run,run_by_abs_ic,run_by_abs_t,swap_run_neutral}`。
+  **结论：新池（16 挑→去重 13）样本外 +0.57%（原池 −2.28%）——八轮以来第一次转正**；
+  代价是全样本 +4.52%→+2.32%（新池 2020 年 −16.75%），2025 年仍亏（−16.64%，比原池更差）。
+  `mixed` 与 `abs_ic` 名单完全一致（换排序键结论不变）；`abs_t` 更差（−4.22%）。
+  与四条风格中性化**不能叠加**（新池+中性 −0.47%，中性已被新池吃进去）；新池成员高度集中在
+  「低波动/低换手」一族的多个说法。**正式 `strategy_run/` 与 qfs `qualified_pool.json` 均未改**。
+  `tests/test_select_pool_from_ic.py` 新增 6 条护栏 → 两文件 **22 passed**。详见 **`docs/POOL_SWAP.md`**。
 - `std_status` **88 ok / 9 partial / 3 unmapped / 35 placeholder**。
 - 2026-12-24 二十一期（第 ⑧ 环「拼成策略」）：`scripts/build_strategy_from_pool.py` 把合格因子池
   拼成 top50 多长组合并回测（10 日换仓、来回 3bp），产物落 `runtime/l2/strategy_run/`，
