@@ -63,7 +63,8 @@ def fetch_code(bs, code: str) -> pd.DataFrame | None:
     return out
 
 
-def _call(bs, code: str, timeout: float = 120.0) -> pd.DataFrame | None:
+def _call(bs, code: str, timeout: float = 300.0) -> pd.DataFrame | None:
+    """120s was too tight: a full 2020→2026 5-min fetch takes ~134s per code."""
     box: dict[str, pd.DataFrame | None] = {}
 
     def run() -> None:
