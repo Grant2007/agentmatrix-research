@@ -113,6 +113,8 @@ $PY -m research_core.factor_lab.cli validate-batch \
 | 全量速度 | 单进程约 **66 秒/只**、总量 493 只 ≈ 8.4 小时（**不能并行**，并行会再吃一次黑名单） |
 | 长跑杂音 | 日志会蹦 `Error -5 while decompressing` / `'utf-8' codec can't decode byte 0xfd` / `接收数据异常`，`_relogin()` 可自愈，不代表挂了 |
 | 专用配置 | `configs/validation_gates_h20_utd.yaml`（与 h20_rpv 逐字相同，但**必须独立成一份**：`apply_gate_results` 是「同配置取最新批次」，复用会顶掉 `dw_rpv` 那条 7/8 的结果） |
+| 静默截断（新坑） | baostock 会在报 `Error -3/-5 解压失败` 的同一时刻把残缺的日表当成功返回（`error_code == "0"`）。而抓取脚本「文件存在就跳过」→ 残缺文件永不重抓、`min_vol_std` 那段尾巴永久为空。已抓的 50 只里查出 **3 只**（SH600025 断在 2025-05-07、SH600183 断在 2024-02-20、SH600276 断在 2026-01-08），已删掉等下次续跑重抓 |
+| 体检脚本 | 新增 `scripts/audit_min_vol_std_cache.py`（`--delete` 删坏件）—— 合并写盘前必跑一遍，否则残缺缓存会被当成「已完成」 |
 
 **子集冒烟（41 只 / 33 列，`min_vol_std` 非空 99.3%）** —— 已在副本面板上跑通
 「合并 → 八门输入 → validate-batch」全链，**未写回字典、未碰 32 列基线**：
