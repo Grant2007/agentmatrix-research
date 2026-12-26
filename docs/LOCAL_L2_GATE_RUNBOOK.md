@@ -101,7 +101,8 @@ $PY scripts/review_triage.py                  # 不在 pipeline 内，必须手�
   `coverage` 6、`style_r2` 3、`dd_vol_ratio` 3、`parameter_perturbation` 3。
 - 成本门定论（`factor-db/data/raw/gate_cost_diagnosis.md`，该报告基于 `batch_run_20` 的 31 条：
   成本失败 14 条里 12 条 gross ≤ 0）：**净 = 毛 − (252/stride)·turnover·round_trip** → **降换手救不了**。
-- `in_panel` 还剩 4 条未过八门：`dw_rpv` `dw_utd` `dw_momentum_volume_adjusted`（需分钟数据）、`hibor_6cebfdfe`（指数择时策略，非截面对齐）。
+- `in_panel` 还剩 3 条未过八门：`dw_utd` `dw_momentum_volume_adjusted`（需分钟数据）、`hibor_6cebfdfe`（指数择时策略，非截面对齐）。
+  （`dw_rpv` 已在三十一期补跑：8 门过 7、卡 `cost_adjusted_return`，见 §6 末尾。）
   2026-12-24 二十期：`dw_utd` 用**腾讯 ifzq 5 分钟线**做了一次**近端试跑**（2026-06-24..08-31，49 个交易日），
   结论 **rejected**（失败门 `cost_adjusted_return` −0.3889、`dd_vol_ratio` null）——详见 `docs/DW_UTD_TRIAL_RUN.md`。
   该结果**只是量级参考，未写回字典 `gate_validation`**，正式口径仍以 `batch_run_29` 的 48 条为准。
