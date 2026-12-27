@@ -42,6 +42,14 @@ while [ "$round" -lt "$ROUNDS" ]; do
   fi
   round=$((round + 1))
   echo "== round$round start n=$n $(date +%H:%M:%S)" >> "$LOG"
+
+  # 先探一次登录：被拉黑时别再让 fetch 脚本往里砸上百次 login（会把封禁续命）。
+  if ! NO_PROXY=* "$PY" scripts/probe_baostock_login.py >> "$LOG" 2>&1; then
+    echo "== blacklisted at $(date +%H:%M:%S), sleeping $BLACKLIST_WAIT s" >> "$LOG"
+    sleep "$BLACKLIST_WAIT"
+    continue
+  fi
+
   NO_PROXY=* timeout -k 30 "$BUDGET" \
     "$PY" scripts/add_panel_min_vol_std_cols.py --no-write >> "$LOG" 2>&1
   rc=$?
