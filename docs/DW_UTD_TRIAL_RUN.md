@@ -175,6 +175,17 @@ $PY -m research_core.factor_lab.cli validate-batch \
 WSL 里没有 `/bin/bash` → 实测报错 `execvpe(/bin/bash) failed: No such file or directory`。
 所以 cron 脚本一律写 **`.py`**（走 Windows 的 `python.exe`），别写 `.sh`。
 
+**坑（清场函数本身就踩了这个坑）**：12-27 20:57 实测发现 `kill_stray_fetchers()` 一直
+是**静默失效**的 —— 它在 Python 里 `subprocess.run(["bash", ...])`，而裸 `bash` 在这台机器
+同样解析到 WSL 的 `bash.exe`，退出码 1，孤儿进程一个都没杀。另外 `ps -W` 给的是 Windows
+PID，`/proc/<pid>` 是 MSYS 的 PID，两者对不上，因此按 pid 读 cmdline 也匹配不到目标。
+**改为用 PowerShell 一次搞定**（`Get-CimInstance Win32_Process` 直接读 `CommandLine`，
+按 `add_panel_min_vol_std_cols|fetch_min_vol_std_loop` 匹配后 `Stop-Process -Force`，
+排除 tick 自己和 PowerShell 自己）。实测：假抓取进程被杀（`victim_killed=True`）、
+无关的 venv python 存活（`decoy_alive=True`）、tick 整跑 `rc=0` 且不误杀 pytest。
+另加一条：harness 的 `TimeoutExpired` 在 Windows 只掐直接子进程，抓取脚本会变孤儿继续
+砸 login → 超时后立刻再清一次场。
+
 **当前进度**：缓存 **73/493**（体检全部合格）。账号 2026-12-27 13:33 复探仍是
 `10001011 黑名单用户`（隔天自愈过的，这次又进了）。剩余 420 只按 66 秒/只 ≈ 7.7 小时。
 
