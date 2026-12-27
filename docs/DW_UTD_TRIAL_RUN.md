@@ -149,6 +149,14 @@ $PY -m research_core.factor_lab.cli validate-batch \
 手工拼副本（删列、换列）后必须自己把 sidecar 的 sha/列数/行数改到位；
 正式面板走 `add_panel_min_vol_std_cols.py` 写盘时脚本已自动更新，没这个问题。
 
+**2026-12-27 已验证正式合并脚本的写盘路径**（不碰基线、不登录 baostock：把模块的
+`PANEL` 指向副本、`build()` 换成「只读已缓存的 73 只」，其余原样跑 `main()`）：
+`cols 33`、`rows 483903`、`min_vol_std` 非空 **15.78%**（= 73/493 只，与缓存比例一致）、
+`sidecar_sha_match: true`、`sidecar_cols 33`、provenance 写进去了。
+基线仍是 32 列 / 483,903 行 / sha 279aebed（未污染）。
+也就是说：**跑满 493 只后再执行一次这条命令，就只剩「33 列面板 + 已有 sidecar」**，
+不需要人工改 sha；后续接 `build_gate_inputs_from_panel.py --only dw_utd` → `validate-batch`。
+
 ## 9. 续跑改由定时任务接手（2026-12-27）
 
 **会话里起的后台进程会随会话结束被杀**：2026-12-26 17:32 启动的循环跑到
