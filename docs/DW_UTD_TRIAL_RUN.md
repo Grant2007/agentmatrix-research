@@ -131,7 +131,31 @@ $PY -m research_core.factor_lab.cli validate-batch \
 全历史口径下**成本门转正、卡点换成了 `residual_ic`**（换手率分布均匀度被市值/风格吃掉太多）。
 全量 493 只跑完再定论。
 
-## 9. 本轮没做的（明确边界）
+## 9. 续跑改由定时任务接手（2026-12-27）
+
+**会话里起的后台进程会随会话结束被杀**：2026-12-26 17:32 启动的循环跑到
+12-26 18:10 就没了（停在 73/493），账号也在那之后又被拉黑。所以续跑不再靠
+`terminal(background=True)`，改成 **Hermes cron 每 30 分钟一拍**（job
+`b75b52182c93`，脚本 `min_vol_std_fetch_tick.py`，`no_agent` 模式）：
+
+| 项 | 做法 |
+|---|---|
+| 单会话 | `mkdir` 原子锁（`.fetch_tick.lock`），拿到锁才开 baostock 会话；锁超过 40 分钟视为残锁自动清 |
+| 黑名单 | 先跑 `scripts/probe_baostock_login.py` 探一次；`10001011` 时**静默退出**，等下一拍（反复 login 会把封禁续命） |
+| 静默挂死 | 子进程 `timeout`（默认 1200 秒）到点掐断；缓存「文件存在就跳过」→ 重启零成本 |
+| 输出 | 空 stdout = 无事发生（不打扰）；只有真抓到新股票、或 493 齐了才打一行 |
+
+**新坑（cron 相关）**：本机 Hermes cron 对 `.sh` 脚本走 **WSL 的 bash**，而这台机器
+WSL 里没有 `/bin/bash` → 实测报错 `execvpe(/bin/bash) failed: No such file or directory`。
+所以 cron 脚本一律写 **`.py`**（走 Windows 的 `python.exe`），别写 `.sh`。
+
+**当前进度**：缓存 **73/493**（体检全部合格）。账号 2026-12-27 13:33 复探仍是
+`10001011 黑名单用户`（隔天自愈过的，这次又进了）。剩余 420 只按 66 秒/只 ≈ 7.7 小时。
+
+⚠️ 注意「字典里 dw_utd 仍算未跑」：缓存没齐 → 面板没加 `min_vol_std` 列 →
+八门那条结论还是 41 只子集的**量级参考**（卡 `residual_ic`），不是定论。
+
+## 10. 本轮没做的（明确边界）
 
 - `dw_momentum_volume_adjusted`：缺的是**分钟行情 + `calc_expr` 原文被截断**（`am_tr_..._ret`），回原文前不硬算。
 - `dw_rpv`：要集合竞价换手率，腾讯 ifzq 5 分钟线不含集合竞价那根 → 换个源才行。
