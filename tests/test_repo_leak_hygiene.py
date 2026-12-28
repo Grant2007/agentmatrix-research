@@ -34,7 +34,9 @@ FORBIDDEN_EXTENSIONS = {
 }
 
 # CSV is allowed only under tests/fixtures with explicit allowlist.
-CSV_ALLOWLIST_PREFIXES: tuple[str, ...] = ()
+# 2026-12-28 廿八期: docs/audits/ 放只读审计脚本的产出快照（alpha101 筛查全量 83 行），
+# 让复跑结论有原始数据可核对；仍只允许这一个目录，不放宽到全局。
+CSV_ALLOWLIST_PREFIXES: tuple[str, ...] = ("docs/audits/",)
 
 CREDENTIAL_KEY_PATTERN = re.compile(
     r"(?i)\b(password|passwd|secret|api[_-]?key|access[_-]?key|auth[_-]?token|bearer[_-]?token)\b"

@@ -472,6 +472,30 @@ SPECS.update({
         "fields": ["volume", "total_turnover"], "direction": "positive",
         "how": "GTJA191 alpha16 = -tsmax(corr(rank(vol), rank(vwap), 5), 5)；实测 IC +0.022 t=9.5",
     },
+    # ── 2026-12-28 廿八期: Alpha101 首次全量筛查（83 条）里「低换手+与市值正交」的 4 条 ──
+    # 公式与 libraries/alpha101/factors.py 逐位一致（已核对秩相关 1.0000）。
+    # 不含 alpha26：它与已过八门的 gtja_alpha5 是同一公式（corr=1.0），不重复占名额。
+    "wq_alpha40": {
+        "formula": "-1 * RANK(STD(HIGH, 10)) * CORR(HIGH, VOLUME, 10)", "window": 10,
+        "fields": ["high", "volume"], "direction": "negative",
+        "how": "Alpha#40 原文 -1*rank(std(high,10))*corr(high,volume,10)；初筛 IC +0.042 t=7.4 换手0.12",
+    },
+    "wq_alpha24": {
+        "formula": ("IF(SAFE_DIV(DELTA(MEAN(CLOSE, 100), 100), DELAY(CLOSE, 100)) <= 0.05,"
+                    " -(CLOSE - MIN(CLOSE, 100)), -DELTA(CLOSE, 3))"), "window": 100,
+        "fields": ["close"], "direction": "positive",
+        "how": "Alpha#24 原文：100 日均线变化率 ≤0.05 时取 -(close-min(close,100))，否则 -delta(close,3)；初筛 IC +0.037 t=6.7",
+    },
+    "wq_alpha50": {
+        "formula": "-1 * MAX(RANK(CORR(RANK(VOLUME), RANK(TOTAL_TURNOVER / VOLUME), 5)), 5)", "window": 5,
+        "fields": ["volume", "total_turnover"], "direction": "negative",
+        "how": "Alpha#50 原文 -1*max(rank(corr(rank(vol),rank(vwap),5)),5)，vwap=TOTAL_TURNOVER/VOLUME；初筛 IC +0.018 t=5.2",
+    },
+    "wq_alpha6": {
+        "formula": "-1 * CORR(OPEN, VOLUME, 10)", "window": 10,
+        "fields": ["open", "volume"], "direction": "negative",
+        "how": "Alpha#6 原文 -1*corr(open,volume,10)；初筛 IC +0.020 t=4.2",
+    },
 })
 
 
@@ -639,6 +663,21 @@ def _perturbed_formula(fid: str, window: int) -> str:
     if fid == "gtja_alpha16":
         # 基准 5/5：CORR 与 TS_MAX 同为 5，一起动
         return f"-MAX(CORR(RANK(VOLUME), RANK(TOTAL_TURNOVER / VOLUME), {window}), {window})"
+    # ── 廿八期 Alpha101 4 条：只动窗口参数，公式结构不动 ──
+    if fid == "wq_alpha40":
+        # STD 与 CORR 的窗口在原文里同为 10，一起按比例缩放
+        return f"-1 * RANK(STD(HIGH, {window})) * CORR(HIGH, VOLUME, {window})"
+    if fid == "wq_alpha24":
+        # MEAN/DELTA/MIN 的 100 一起动；DELTA(CLOSE,3) 是写死短腿，按比例跟
+        short = max(1, int(round(3 * window / 100)))
+        return (f"IF(SAFE_DIV(DELTA(MEAN(CLOSE, {window}), {window}), DELAY(CLOSE, {window})) <= 0.05,"
+                f" -(CLOSE - MIN(CLOSE, {window})), -DELTA(CLOSE, {short}))")
+    if fid == "wq_alpha50":
+        # 内层 CORR 与外层 MAX 同为 5，一起动
+        return (f"-1 * MAX(RANK(CORR(RANK(VOLUME), RANK(TOTAL_TURNOVER / VOLUME), {window})),"
+                f" {window})")
+    if fid == "wq_alpha6":
+        return f"-1 * CORR(OPEN, VOLUME, {window})"
     raise KeyError(fid)
 
 
