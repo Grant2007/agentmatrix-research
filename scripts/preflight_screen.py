@@ -70,6 +70,7 @@ def _log(msg: str) -> None:
 # ---------- 口径常量（与八门一致） ----------
 NET_BIAS = 0.0104      # 预测净年化系统性高估（21 条对照实测）
 RET_THRESHOLD = 0.45   # 预测保留度门槛（10 条对照 10/10 判对）
+COV_THRESHOLD = 0.95   # 覆盖率门槛（与 gates.coverage.minimum_daily_ratio 一致）
 
 
 # ============================================================ 面板上下文
@@ -221,17 +222,39 @@ def cost_of(factor: pd.DataFrame, ctx: dict, direction: float) -> dict:
     }
 
 
+def coverage_of(factor: pd.DataFrame, ctx: dict) -> dict:
+    """复刻覆盖率门：OOS 段每个交易日「非空因子行数 / 当日合格面板行数」，取日均值。
+
+    分母用八门合格面板（``_eligible_panel`` 之后、OOS 切片）当天的真实行数，
+    与 gates.coverage.minimum_daily_ratio 分母口径一致。
+    """
+    oos = ctx["oos"]
+    merged = oos[["date", "code"]].merge(factor, on=["date", "code"], how="left")
+    denom = merged.groupby("date")["code"].nunique()
+    numer = merged[merged["f"].notna()].groupby("date")["code"].nunique()
+    joint = pd.concat([numer.rename("n"), denom.rename("d")], axis=1).dropna()
+    if joint.empty:
+        return {"coverage_mean": float("nan"), "coverage_min": float("nan")}
+    ratio = joint["n"] / joint["d"]
+    return {
+        "coverage_mean": float(ratio.mean()),
+        "coverage_min": float(ratio.min()),
+    }
+
+
 def screen_one(values: pd.Series, ctx: dict) -> dict:
-    """一个因子列 → 五道指标 + 三道判过标记。"""
+    """一个因子列 → 各项指标 + 三道门判过标记。"""
     factor = values.rename("f").reset_index()
     direction = _direction_of(factor, ctx)
     out = retention_of(factor, ctx)
     out.update(cost_of(factor, ctx, direction))
+    out.update(coverage_of(factor, ctx))
     out["direction"] = direction
     out["pred_net"] = out["net"] - NET_BIAS if not math.isnan(out["net"]) else float("nan")
     out["pass_retention"] = bool(out["retention"] >= RET_THRESHOLD)
     out["pass_cost"] = bool(out["pred_net"] > 0) if not math.isnan(out["pred_net"]) else False
-    out["pass_all"] = bool(out["pass_retention"] and out["pass_cost"])
+    out["pass_coverage"] = bool(out["coverage_mean"] >= COV_THRESHOLD)
+    out["pass_all"] = bool(out["pass_retention"] and out["pass_cost"] and out["pass_coverage"])
     return out
 
 
@@ -376,7 +399,8 @@ def main() -> int:
 
     frame = pd.DataFrame(rows)
     order = ["factor", "retention", "raw_ic", "res_ic", "style_r2", "gross", "turnover",
-             "net", "pred_net", "direction", "n", "n_days", "pass_retention", "pass_cost", "pass_all"]
+             "net", "pred_net", "coverage_mean", "coverage_min", "direction", "n", "n_days",
+             "pass_retention", "pass_cost", "pass_coverage", "pass_all"]
     frame = frame[[c for c in order if c in frame.columns]]
 
     if args.calibrate:
@@ -387,7 +411,8 @@ def main() -> int:
     frame.to_csv(out, index=False, encoding="utf-8-sig")
     _log(f"wrote {out} rows={len(frame)}")
     _log(f"pass retention {int(frame['pass_retention'].sum())} / pass cost "
-         f"{int(frame['pass_cost'].sum())} / pass all {int(frame['pass_all'].sum())}")
+         f"{int(frame['pass_cost'].sum())} / pass coverage {int(frame['pass_coverage'].sum())} "
+         f"/ pass all {int(frame['pass_all'].sum())}")
     return 0
 
 

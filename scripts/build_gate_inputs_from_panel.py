@@ -574,6 +574,13 @@ SPECS.update({
         "fields": ["close"], "direction": "positive",
         "how": "BETA60 = 60 日收盘价对时间回归斜率/收盘价（趋势陡度）；初筛 IC 0.0152 t 1.90 预测ret=0.670 预测净年化+1.9%",
     },
+    # ── 三十二期（第 39 批，三道门全部事前化后筛出的唯一代表） ──
+    "a158_imax60": {
+        "formula": "ARGMAX(HIGH, 60) / 60", "window": 60,
+        "fields": ["high"], "direction": "positive",
+        "how": "IMAX60 = 60 日内最高价距今天数/60（1-indexed，越接近 1 说明最高价就在最近）；"
+               "初筛 IC +0.013 t=2.15 换手0.056 预测ret=0.929 预测净年化+2.8% 预测覆盖率1.003",
+    },
 })
 
 
@@ -789,6 +796,9 @@ def _perturbed_formula(fid: str, window: int) -> str:
                 f" LOG(1 + VOLUME / DELAY(VOLUME, 1)), {window})")
     if fid == "a158_beta60":
         return f"TS_SLOPE(CLOSE, {window}) / CLOSE"
+    if fid == "a158_imax60":
+        # IMAX_h = argmax(HIGH, h) / h（1-indexed，最旧→最新）；窗口随扰动缩放
+        return f"ARGMAX(HIGH, {window}) / {window}"
     raise KeyError(fid)
 
 

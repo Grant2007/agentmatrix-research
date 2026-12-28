@@ -99,3 +99,33 @@ def test_match_truth_handles_prefix_and_case():
     assert pf._match_truth("wq_alpha40", truth) == "wq_alpha40"
     assert pf._match_truth("alpha40", truth) == "wq_alpha40"
     assert pf._match_truth("nope", truth) is None
+
+
+def test_coverage_full_when_factor_present_everywhere():
+    frame = _frame()
+    ctx = _ctx(frame)
+    out = pf.coverage_of(frame[["date", "code", "f"]], ctx)
+    assert out["coverage_mean"] == pytest.approx(1.0)
+    assert out["coverage_min"] == pytest.approx(1.0)
+
+
+def test_coverage_drops_when_factor_has_holes():
+    frame = _frame()
+    ctx = _ctx(frame)
+    holey = frame[["date", "code", "f"]].copy()
+    holey.loc[holey.index[::2], "f"] = np.nan      # 一半行缺失
+    out = pf.coverage_of(holey, ctx)
+    assert out["coverage_mean"] == pytest.approx(0.5)
+    assert out["coverage_min"] <= 0.5
+
+
+def test_screen_one_includes_coverage_gate():
+    frame = _frame()
+    ctx = _ctx(frame)
+    index = pd.MultiIndex.from_frame(frame[["date", "code"]])
+    values = pd.Series(frame["f"].to_numpy(), index=index, name="f")
+    row = pf.screen_one(values, ctx)
+    assert row["pass_coverage"] == (row["coverage_mean"] >= pf.COV_THRESHOLD)
+    assert row["pass_all"] == (
+        row["pass_retention"] and row["pass_cost"] and row["pass_coverage"]
+    )
