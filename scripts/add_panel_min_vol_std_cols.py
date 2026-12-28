@@ -98,13 +98,22 @@ def build(codes: list[str]) -> pd.DataFrame:
     try:
         for i, code in enumerate(codes, 1):
             df = None
+            relogin_ok = True
             for attempt in range(3):
                 df = _call(bs, code)
                 if df is not None:
                     break
-                _relogin(bs)
+                relogin_ok = _relogin(bs)
+                if not relogin_ok:
+                    break
             if df is None:
                 print(f"  !! {code} gave up", flush=True)
+                if not relogin_ok:
+                    # 重登已经不通（多半又被拉黑）：继续遍历剩下几百只只会再砸几百次
+                    # login，把刚解封的窗口又砸回黑名单。2026-12-28 09:00 实测：一拍跑满
+                    # 19 分钟、166 次 login failed、新增 0 只。故直接收工，等下一拍。
+                    print(f"  !! login dead, stop at {code} (i={i}/{len(codes)})", flush=True)
+                    break
                 continue
             frames.append(df)
             if i % 10 == 0:
