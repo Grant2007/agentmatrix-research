@@ -495,14 +495,26 @@ def _build_styles(panel: pd.DataFrame, config: dict[str, Any]) -> pd.DataFrame:
 
 
 def _attach_forward_returns(frame: pd.DataFrame, horizons: list[int]) -> pd.DataFrame:
+    """前向收益按「交易日历」精确对齐，不按行数硬跨。
+
+    为什么：面板里停牌/被过滤（ST、上市天数不足）的日子是整行缺失，
+    ``shift(-H)`` 会把「停牌前 → 复牌后」跨十几天的涨跌当成 H 日收益。
+    实测 H=20 时 0.456% 的行跨度 > 20（最大跨 863 个交易日），
+    用日历位置对齐（span == H）把这些行置 NaN 更干净。
+    """
     enriched = frame.sort_values(["code", "date"]).copy()
+    calendar = pd.Index(sorted(enriched["date"].unique()))
+    position = pd.Series(np.arange(len(calendar)), index=calendar)
+    enriched["_cal_pos"] = enriched["date"].map(position).to_numpy()
     grouped = enriched.groupby("code", sort=False)
     for horizon in horizons:
         future_price = grouped["close"].shift(-int(horizon))
         future_date = grouped["date"].shift(-int(horizon))
-        enriched[f"forward_return_{horizon}d"] = future_price / enriched["close"] - 1.0
-        enriched[f"target_date_{horizon}d"] = future_date
-    return enriched
+        span = grouped["_cal_pos"].shift(-int(horizon)) - enriched["_cal_pos"]
+        exact = span == int(horizon)
+        enriched[f"forward_return_{horizon}d"] = (future_price / enriched["close"] - 1.0).where(exact)
+        enriched[f"target_date_{horizon}d"] = future_date.where(exact)
+    return enriched.drop(columns=["_cal_pos"])
 
 
 def _bounded_period(frame: pd.DataFrame, start: str, end: str, horizons: list[int]) -> pd.DataFrame:
