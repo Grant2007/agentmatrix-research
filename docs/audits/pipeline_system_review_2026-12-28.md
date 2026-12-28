@@ -188,6 +188,37 @@
   对照现有字典扫描 54 条有 55.6% 达到 |IC| ≥ 0.02 → 这一族整体偏弱，
   但 alpha5/alpha16 的 t≈9.5 远高于现有中位，是值得送八门的候选。
 
+**这 4 条已送进正式八门（`batch_run_34_gtja`，20 日口径，error=0）：2 条全过、2 条被拒。**
+
+| 因子 | 结果 | 日均 IC (t) | 覆盖 | 净年化 | 风格R² | 保真度 | 卡在哪 |
+|---|---|---|---|---|---|---|---|
+| `gtja_alpha10` | **validated** | 0.0454 (8.36) | 0.994 | +2.19% | 0.275 | 0.742 | — |
+| `gtja_alpha12` | **validated** | 0.0498 (8.68) | 0.998 | +3.69% | 0.296 | 0.751 | — |
+| `gtja_alpha5` | rejected | 0.0358 (8.13) | **0.898** | +6.96% | 0.054 | 0.542 | `coverage`（覆盖<0.95） |
+| `gtja_alpha16` | rejected | 0.0272 (8.22) | **0.909** | +0.96% | 0.035 | **0.318** | `coverage` + `residual_ic` |
+
+两条关键读数：
+- **新补的 alpha10 / alpha12 全过八门**（净年化 +2.19% / +3.69%），
+  是 20 日口径下继 `lex_trend_strength` 之后又两条全过的新因子 —— 说明「补 GTJA191」这条路能出东西。
+- alpha5 净年化最高（+6.96%）但**覆盖只有 0.898**：它的公式含 `TS_RANK(VOLUME,5)` 与
+  `CORR(...,5)` 里层 5 日秩相关，暖机期比同类长，覆盖率天然低于 0.95 硬门槛 →
+  「强但覆盖不够」，不是信号问题（若有覆盖豁免会有戏，属可讨论的口径问题，本轮不改门）。
+- alpha16 被 `residual_ic` 卡（保真度 0.318）——与前面 size 风格控制变量失真是同一个病根。
+
+跑法（可复现）：
+```bash
+$PY scripts/build_gate_inputs_from_panel.py --only gtja_alpha5,gtja_alpha10,gtja_alpha12,gtja_alpha16 \
+    --out runtime/l2/gate_inputs_gtja
+$PY -m research_core.factor_lab.cli validate-batch \
+    --candidates runtime/l2/gate_inputs_gtja/candidates.csv \
+    --config configs/validation_gates_h20_gtja.yaml \
+    --panel-file runtime/l2/validation_panel.parquet \
+    --factor-file runtime/l2/gate_inputs_gtja/factor_values.parquet \
+    --segment oos --output-dir runtime/l2/batch_run_34_gtja
+```
+（`validation_gates_h20_gtja.yaml` 只把 `train_start` 从 2020-01-02 挪到 2020-01-07 ——
+`TS_RANK`/`CORR` 需要 5 日暖机，门槛一字没动。）
+
 ⚠️ 这 10 条里 **有 3 条是同一个公式换名**：alpha14 与 alpha18/alpha19 月末截面秩相关 0.95–1.00
 （都是 `close/delay(close,5)` 或其条件化版本），alpha17 与它们 −0.95（反向）。
 → 送八门时只推 alpha14 一条即可，别把 4 条同族一起推（否则白占名额，重犯之前那 3 组重复的错）。
@@ -206,6 +237,7 @@ baostock 账号解封前，至少「真实流通股本 / 换手率」这类字�
 | ✅ 已做 | **重复扫描**：合并三批官方结果（原来只读最新批=1 条，永远报 0 组） | 已改完 | 扫出 3 组 6 条重复 |
 | ✅ 已做 | **停牌断档**：前向收益改按交易日历精确对齐（span==H 才算） | 已改完（`14b7cc5`） | H=20 有 0.456% 行原来硬跨（最长跨 863 天）；实测 IC 变动极小（≤0.001） |
 | ✅ 已做 | **GTJA191 补 alpha11–20**（10/191 → 20/191） | 已改完（`283086e`） | 实测 4/20 达 \|IC\|≥0.02 且 \|t\|≥2 |
+| ✅ 已做 | **4 条达标因子送正式八门**（`batch_run_34_gtja`，20 日口径） | 已跑完，error=0 | **alpha10 / alpha12 全过**（净 +2.19% / +3.69%）；alpha5/alpha16 卡 coverage（0.898/0.909） |
 | P1 | 把 `t_stat_nw` 接进门的判定（或门槛按 NW 口径重写） | 改 1 处判定 + 重跑 55 条 | 需你拍板：会淘汰一部分现在过 `rank_ic` 的因子 |
 | P1 | **本地结果缓存**（按 panel_sha+factor+config 落盘） | 改 1 处 | 跑批省一半时间 |
 | P2 | **size 换真实市值**（未复权价×总股本） | 改 1 列 | 多放过 1 条/8，不改大势 |

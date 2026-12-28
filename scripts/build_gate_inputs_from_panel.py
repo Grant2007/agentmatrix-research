@@ -447,6 +447,31 @@ SPECS.update({
         "fields": ["close"], "direction": "positive",
         "how": "24 个月动量、跳过最近 1 个月：close(t-21)/close(t-504)-1（24 月≈504 交易日）",
     },
+    # ── 2026-12-28 廿八期: GTJA191 alpha1-20 里实测达标（|IC|≥0.02 且 |t|≥2）的 4 条 ──
+    # 公式与 libraries/gtja191/factors.py 逐位一致（已核对秩相关 1.0000）。
+    # VWAP 用 TOTAL_TURNOVER/VOLUME（= 库内 compute_vwap，amount 缺列时用 total_turnover）。
+    "gtja_alpha5": {
+        "formula": "-MAX(CORR(TS_RANK(VOLUME, 5), TS_RANK(HIGH, 5), 5), 3)", "window": 5,
+        "fields": ["volume", "high"], "direction": "positive",
+        "how": "GTJA191 alpha5 = -tsmax(corr(tsrank(vol,5), tsrank(high,5), 5), 3)；实测 IC +0.030 t=9.5",
+    },
+    "gtja_alpha10": {
+        "formula": "RANK(MAX(IF(RETURN < 0, STD(RETURN, 20) * STD(RETURN, 20), CLOSE * CLOSE), 5))",
+        "window": 20,
+        "fields": ["daily_return", "close"], "direction": "negative",
+        "how": "GTJA191 alpha10 = rank(tsmax(if(ret<0, std(ret,20)^2, close^2), 5))；实测 IC -0.028 t=-6.0",
+    },
+    "gtja_alpha12": {
+        "formula": "RANK(OPEN - MEAN(TOTAL_TURNOVER / VOLUME, 10)) * (-1 * RANK(ABS(CLOSE - TOTAL_TURNOVER / VOLUME)))",
+        "window": 10,
+        "fields": ["open", "total_turnover", "volume", "close"], "direction": "positive",
+        "how": "GTJA191 alpha12 = rank(open-mean(vwap,10)) * -rank(abs(close-vwap))；实测 IC +0.028 t=5.8",
+    },
+    "gtja_alpha16": {
+        "formula": "-MAX(CORR(RANK(VOLUME), RANK(TOTAL_TURNOVER / VOLUME), 5), 5)", "window": 5,
+        "fields": ["volume", "total_turnover"], "direction": "positive",
+        "how": "GTJA191 alpha16 = -tsmax(corr(rank(vol), rank(vwap), 5), 5)；实测 IC +0.022 t=9.5",
+    },
 })
 
 
@@ -597,6 +622,23 @@ def _perturbed_formula(fid: str, window: int) -> str:
         # 与 momentum_12_1 同规则：短腿按长腿等比例缩放
         short = max(1, int(round(21 * window / 504)))
         return f"DELAY(CLOSE, {short}) / DELAY(CLOSE, {window}) - 1"
+    # ── 廿八期 GTJA191 4 条：内层窗口按同一比例缩放，写死的常数项不动 ──
+    if fid == "gtja_alpha5":
+        # 基准 5/5/3：TS_RANK 与 CORR 同为 5（一起动），TS_MAX 的 3 按比例跟
+        k = max(1, int(round(3 * window / 5)))
+        return f"-MAX(CORR(TS_RANK(VOLUME, {window}), TS_RANK(HIGH, {window}), {window}), {k})"
+    if fid == "gtja_alpha10":
+        # 基准 20/5：STD 的 20 动，TS_MAX 的 5 按比例跟
+        k = max(1, int(round(5 * window / 20)))
+        return (f"RANK(MAX(IF(RETURN < 0, STD(RETURN, {window}) * STD(RETURN, {window}),"
+                f" CLOSE * CLOSE), {k}))")
+    if fid == "gtja_alpha12":
+        # 只有 MEAN 的 10 日窗口可动；VWAP 腿与两个 RANK 都是定义写死
+        return (f"RANK(OPEN - MEAN(TOTAL_TURNOVER / VOLUME, {window}))"
+                f" * (-1 * RANK(ABS(CLOSE - TOTAL_TURNOVER / VOLUME)))")
+    if fid == "gtja_alpha16":
+        # 基准 5/5：CORR 与 TS_MAX 同为 5，一起动
+        return f"-MAX(CORR(RANK(VOLUME), RANK(TOTAL_TURNOVER / VOLUME), {window}), {window})"
     raise KeyError(fid)
 
 
