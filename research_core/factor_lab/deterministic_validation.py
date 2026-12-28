@@ -530,11 +530,36 @@ def _daily_rank_ic(
     return pd.Series(values, dtype=float).sort_index()
 
 
-def _ic_summary(series: pd.Series, ddof: int) -> dict[str, Any]:
+def _newey_west_t(series: pd.Series, mean: float, ddof: int, lag: int) -> float:
+    """Newey-West（HAC）修正 t 值。
+
+    为什么需要：前向收益是 N 日窗口、但按日采样 → 相邻样本重叠 N-1 天，
+    朴素 t 值把它们当独立样本，会系统性高估。实测（2026-12-28 审查）
+    虚高中位 2.66 倍（naive/NW）。这里只做「附带披露」，不改门的通过判定。
+    """
+    clean = series.replace([np.inf, -np.inf], np.nan).dropna()
+    n = len(clean)
+    if n <= ddof + 1 or not np.isfinite(mean):
+        return float("nan")
+    deviations = clean.to_numpy(dtype=float) - mean
+    gamma0 = float(np.dot(deviations, deviations) / n)
+    variance = gamma0
+    max_lag = int(min(max(lag, 0), n - 1))
+    for k in range(1, max_lag + 1):
+        gamma_k = float(np.dot(deviations[k:], deviations[:-k]) / n)
+        weight = 1.0 - k / (max_lag + 1.0)
+        variance += 2.0 * weight * gamma_k
+    if variance <= 0:
+        return float("nan")
+    return float(mean / math.sqrt(variance / n))
+
+
+def _ic_summary(series: pd.Series, ddof: int, nw_lag: int = 0) -> dict[str, Any]:
     clean = series.replace([np.inf, -np.inf], np.nan).dropna()
     mean = float(clean.mean()) if len(clean) else float("nan")
     std = float(clean.std(ddof=ddof)) if len(clean) > ddof else float("nan")
     t_stat = mean / (std / math.sqrt(len(clean))) if len(clean) > ddof and std > 0 else float("nan")
+    t_stat_nw = _newey_west_t(clean, mean, ddof, nw_lag) if nw_lag > 0 else float("nan")
     yearly: dict[str, Any] = {}
     if len(clean):
         for year, values in clean.groupby(clean.index.year):
@@ -549,6 +574,8 @@ def _ic_summary(series: pd.Series, ddof: int) -> dict[str, Any]:
         "mean": mean,
         "ic_ir": float(mean / std) if std > 0 else float("nan"),
         "t_stat": t_stat,
+        "t_stat_nw": t_stat_nw,
+        "nw_lag": int(nw_lag),
         "days": int(len(clean)),
         "yearly": yearly,
     }
@@ -686,7 +713,7 @@ def _training_segment_result(
             f"forward_return_{horizon}d",
             minimum_cross_section=minimum_cross_section,
         )
-        rank_ic[f"{horizon}d"] = _ic_summary(series, ddof)
+        rank_ic[f"{horizon}d"] = _ic_summary(series, ddof, nw_lag=horizon)
     primary_mean = rank_ic[f"{primary_horizon}d"]["mean"]
     if not math.isfinite(float(primary_mean)):
         raise MissingDataError("Training period produced no valid RankIC observations.")
@@ -839,7 +866,7 @@ def validate_panel(
             minimum_cross_section=minimum_cross_section,
         )
         oos_ic_series[horizon] = series
-        rank_ic[f"{horizon}d"] = _ic_summary(series * direction, ddof)
+        rank_ic[f"{horizon}d"] = _ic_summary(series * direction, ddof, nw_lag=horizon)
 
     coverage_by_date = oos.groupby("date")["factor_value"].apply(lambda values: float(values.notna().mean()))
     coverage_actual = float(coverage_by_date.mean()) if len(coverage_by_date) else float("nan")
