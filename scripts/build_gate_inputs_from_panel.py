@@ -563,6 +563,17 @@ SPECS.update({
         "fields": ["volume"], "direction": "negative",
         "how": "VMA60 = mean(volume,60)/volume；初筛 IC +0.013 t=2.77 换手0.380 预测ret=1.553",
     },
+    # ── 三十一期（第 38 批，成本门也做成事前可算后的 2 条互不重复代表） ──
+    "a158_cord30": {
+        "formula": "CORR(CLOSE / DELAY(CLOSE, 1), LOG(1 + VOLUME / DELAY(VOLUME, 1)), 30)",
+        "window": 30, "fields": ["close", "volume"], "direction": "negative",
+        "how": "CORD30 收益与成交量比的 30 日相关（取负）；初筛 IC 0.0282 t 5.34 预测ret=0.672 预测净年化+1.5%",
+    },
+    "a158_beta60": {
+        "formula": "TS_SLOPE(CLOSE, 60) / CLOSE", "window": 60,
+        "fields": ["close"], "direction": "positive",
+        "how": "BETA60 = 60 日收盘价对时间回归斜率/收盘价（趋势陡度）；初筛 IC 0.0152 t 1.90 预测ret=0.670 预测净年化+1.9%",
+    },
 })
 
 
@@ -772,6 +783,12 @@ def _perturbed_formula(fid: str, window: int) -> str:
         return f"TS_RSQ(CLOSE, {window})"
     if fid == "a158_vma60":
         return f"MEAN(VOLUME, {window}) / VOLUME"
+    if fid == "a158_cord30":
+        # CORD_h 的 DELAY 天生是 1（日环比），不随窗口缩放
+        return (f"CORR(CLOSE / DELAY(CLOSE, 1),"
+                f" LOG(1 + VOLUME / DELAY(VOLUME, 1)), {window})")
+    if fid == "a158_beta60":
+        return f"TS_SLOPE(CLOSE, {window}) / CLOSE"
     raise KeyError(fid)
 
 
