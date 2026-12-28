@@ -496,6 +496,39 @@ SPECS.update({
         "fields": ["open", "volume"], "direction": "negative",
         "how": "Alpha#6 原文 -1*corr(open,volume,10)；初筛 IC +0.020 t=4.2",
     },
+    # ── 2026-12-28 廿九期: Alpha158 / quant_api_33 回扫（183 条）里挑出的 6 条 ──
+    # 挑法：过 IC 门 + 换手<0.5 + 与市值正交<0.3 + 覆盖率>=0.95，再按 |t| 贪心取
+    # 互相关<0.7 的代表（避免 8 条全是波动率换窗口）。公式已与库内实现逐位对账。
+    "a158_klen": {
+        "formula": "(HIGH - LOW) / OPEN", "window": 1,
+        "fields": ["high", "low", "open"], "direction": "negative",
+        "how": "Alpha158 KLEN 实体长度 (h-l)/o；初筛 IC +0.054 t=7.5 换手0.42",
+    },
+    "a158_cord60": {
+        "formula": "CORR(CLOSE / DELAY(CLOSE, 1), LOG(1 + VOLUME / DELAY(VOLUME, 1)), 60)",
+        "window": 60, "fields": ["close", "volume"], "direction": "negative",
+        "how": "Alpha158 CORD60 收益与成交量比的 60 日相关；初筛 IC +0.044 t=7.4 换手0.02",
+    },
+    "a158_std5": {
+        "formula": "STD(CLOSE, 5) / CLOSE", "window": 5,
+        "fields": ["close"], "direction": "negative",
+        "how": "Alpha158 STD5 5 日波动率/收盘价；初筛 IC +0.049 t=7.1",
+    },
+    "q33_max_ret_1m": {
+        "formula": "MAX(CLOSE / DELAY(CLOSE, 1) - 1, 21)", "window": 21,
+        "fields": ["close"], "direction": "negative",
+        "how": "quant_api_33 max_ret_1m 近 21 日最大单日涨幅；初筛 IC +0.053 t=6.9 换手0.04",
+    },
+    "a158_min30": {
+        "formula": "MIN(LOW, 30) / CLOSE", "window": 30,
+        "fields": ["low", "close"], "direction": "positive",
+        "how": "Alpha158 MIN30 30 日最低价/收盘价；初筛 IC +0.035 t=5.2",
+    },
+    "a158_max20": {
+        "formula": "MAX(HIGH, 20) / CLOSE", "window": 20,
+        "fields": ["high", "close"], "direction": "positive",
+        "how": "Alpha158 MAX20 20 日最高价/收盘价；初筛 IC +0.029 t=3.7",
+    },
 })
 
 
@@ -678,6 +711,22 @@ def _perturbed_formula(fid: str, window: int) -> str:
                 f" {window})")
     if fid == "wq_alpha6":
         return f"-1 * CORR(OPEN, VOLUME, {window})"
+    # ── 廿九期 Alpha158 / quant_api_33 6 条：只动窗口 ──
+    if fid == "a158_klen":
+        return "(HIGH - LOW) / OPEN"              # window-less by nature
+    if fid == "a158_cord60":
+        # CORR 内层 DELAY(...,1) 是写死短腿，随比例跟（60→48/72 时仍为 1）
+        short = max(1, int(round(1 * window / 60)))
+        return (f"CORR(CLOSE / DELAY(CLOSE, {short}),"
+                f" LOG(1 + VOLUME / DELAY(VOLUME, {short})), {window})")
+    if fid == "a158_std5":
+        return f"STD(CLOSE, {window}) / CLOSE"
+    if fid == "q33_max_ret_1m":
+        return f"MAX(CLOSE / DELAY(CLOSE, 1) - 1, {window})"
+    if fid == "a158_min30":
+        return f"MIN(LOW, {window}) / CLOSE"
+    if fid == "a158_max20":
+        return f"MAX(HIGH, {window}) / CLOSE"
     raise KeyError(fid)
 
 
