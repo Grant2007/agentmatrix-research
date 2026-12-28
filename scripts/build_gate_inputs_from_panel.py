@@ -529,6 +529,40 @@ SPECS.update({
         "fields": ["high", "close"], "direction": "positive",
         "how": "Alpha158 MAX20 20 日最高价/收盘价；初筛 IC +0.029 t=3.7",
     },
+    # ── 2026-12-28 三十期: 用「事前 retention」筛出的 6 条（第 37 批）──
+    # 前一批 6 条里 5 条卡 residual_ic（retention 0.157-0.258）。本轮先复刻八门的
+    # 风格中性化，在送批前算出 retention（10 条已知对照 corr=0.992、bias -0.078），
+    # 再在 retention>=0.45 的 17 条里按 |t| 贪心选「互相关<0.7 且与合格池 7 条<0.7」。
+    "a158_cord20": {
+        "formula": "CORR(CLOSE / DELAY(CLOSE, 1), LOG(1 + VOLUME / DELAY(VOLUME, 1)), 20)",
+        "window": 20, "fields": ["close", "volume"], "direction": "negative",
+        "how": "CORD20 收益与成交量比的 20 日相关；初筛 IC +0.030 t=5.79 换手0.048 预测ret=0.620",
+    },
+    "a158_cord10": {
+        "formula": "CORR(CLOSE / DELAY(CLOSE, 1), LOG(1 + VOLUME / DELAY(VOLUME, 1)), 10)",
+        "window": 10, "fields": ["close", "volume"], "direction": "negative",
+        "how": "CORD10；初筛 IC +0.015 t=2.88 换手0.103 预测ret=0.706",
+    },
+    "a158_corr5": {
+        "formula": "CORR(CLOSE, LOG(1 + VOLUME), 5)", "window": 5,
+        "fields": ["close", "volume"], "direction": "negative",
+        "how": "CORR5 收盘价与 log(量+1) 的 5 日相关；初筛 IC +0.021 t=4.58 换手0.329 预测ret=0.708",
+    },
+    "a158_corr30": {
+        "formula": "CORR(CLOSE, LOG(1 + VOLUME), 30)", "window": 30,
+        "fields": ["close", "volume"], "direction": "negative",
+        "how": "CORR30；初筛 IC +0.014 t=2.46 换手0.021 预测ret=0.504",
+    },
+    "a158_rsqr30": {
+        "formula": "TS_RSQ(CLOSE, 30)", "window": 30,
+        "fields": ["close"], "direction": "positive",
+        "how": "RSQR30 = R²(close ~ t) 60→30 日；初筛 IC +0.014 t=3.68 换手0.030 预测ret=0.502",
+    },
+    "a158_vma60": {
+        "formula": "MEAN(VOLUME, 60) / VOLUME", "window": 60,
+        "fields": ["volume"], "direction": "negative",
+        "how": "VMA60 = mean(volume,60)/volume；初筛 IC +0.013 t=2.77 换手0.380 预测ret=1.553",
+    },
 })
 
 
@@ -727,6 +761,17 @@ def _perturbed_formula(fid: str, window: int) -> str:
         return f"MIN(LOW, {window}) / CLOSE"
     if fid == "a158_max20":
         return f"MAX(HIGH, {window}) / CLOSE"
+    # ── 三十期 6 条（事前 retention 筛出的第 37 批）：只动窗口 ──
+    if fid in ("a158_cord20", "a158_cord10"):
+        # CORD_h 的 DELAY 天生是 1（日环比），不随窗口缩放
+        return (f"CORR(CLOSE / DELAY(CLOSE, 1),"
+                f" LOG(1 + VOLUME / DELAY(VOLUME, 1)), {window})")
+    if fid in ("a158_corr5", "a158_corr30"):
+        return f"CORR(CLOSE, LOG(1 + VOLUME), {window})"
+    if fid == "a158_rsqr30":
+        return f"TS_RSQ(CLOSE, {window})"
+    if fid == "a158_vma60":
+        return f"MEAN(VOLUME, {window}) / VOLUME"
     raise KeyError(fid)
 
 
