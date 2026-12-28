@@ -701,6 +701,53 @@ gross corr 只有 **0.51**；换手 corr 却是 0.996 → 说明**组合口径�
 | **P0** | 用三筛把 **GTJA191 剩余 171 条** 过一遍（IC → 预测 retention → 预测净年化） | 筛子已齐，零新数据成本 |
 | **P0** | 选料门槛改成「预测净年化 > 0」后再跑 Alpha101 剩下 79 条 | 第 35 批 4 条里有 2 条当年就是死在成本门 |
 | P1 | 补 industry 字段做行业中性 | 保留度仍是最主要的淘汰原因（第 36 批 5/6 卡这里） |
-| P2 | 把两个预测器固化成 `scripts/preflight_screen.py`（一次出三筛） | 现在三步散在三个临时脚本里 |
+| P2 | ~~把两个预测器固化成 `scripts/preflight_screen.py`~~ ✅ **已完成（见第 12 节）** | 现在三步散在三个临时脚本里 |
+
+---
+
+## 12. 收口：三道门事前筛选固化成常驻脚本（2026-12-28）
+
+### 12.1 做了什么
+
+前两轮的 retention（保留度）与 cost（成本门）预测器原来躺在系统 Temp 里（`preflight_retention.py`、
+`preflight_cost2.py`），跑完就得重写。现在合并成一个仓库脚本 `scripts/preflight_screen.py`：
+
+```
+python scripts/preflight_screen.py \
+    --cache runtime/l2/screen_cache.parquet   # 宽表 date/code/<因子列>，可传多次
+    --calibrate                               # 与已跑过的八门结果对照
+    --out runtime/l2/preflight.csv
+```
+
+一条命令出一个因子一行：`raw_ic / res_ic / retention / style_r2 / gross / turnover / net /
+pred_net / direction`，外加三道门的判过标记 `pass_retention / pass_cost / pass_all`
+（保留度门槛 0.45，净年化门槛 `net − 0.0104 > 0`）。
+
+实现上**直接复用八门自己的 helper**（`_eligible_panel` / `_build_styles` /
+`_attach_forward_returns` / `_bounded_period`），只重写两段循环（风格正交回归、多空组合），
+所以行集合（483,903 → 481,981 行）、风格字段、前向收益跟 validate-batch 完全一致。
+
+### 12.2 校准：23 条真跑过的因子
+
+| 指标 | corr | MAE | 系统偏差 |
+|---|---|---|---|
+| retention | 0.9093 | 0.0665 | −0.0023 |
+| gross_annualized | **0.9403** | 0.0098 | +0.0096 |
+| mean_turnover | **0.9988** | 0.0029 | +0.0028 |
+| net_annualized | **0.9464** | 0.0094 | +0.0092 |
+| direction（训练段定向） | **23/23 命中** | — | — |
+
+net 系统性高估 **+0.0092**，与上一轮 21 条对照测到的 +0.0104 一致 → 门槛用 `net − 0.0104 > 0`（偏保守）。
+
+⚠ 一个校准口径坑：八门的 `residual_ic` 门 `actual` 是个**字典**
+（`{raw_rank_ic, residual_rank_ic, retention, sign_matches}`），不是数值；
+直接 `float(actual)` 会抛 `TypeError: float() argument must be a string or a real number, not 'dict'`。
+另外真值 run 名带 `wq_` 前缀而缓存列名是 `alpha40`，要双向兜一层匹配（否则 23 条只对得上 14 条）。
+
+### 12.3 测试
+
+`tests/test_preflight_screen.py` 5 项单元测试全过（`PYTEST_DISABLE_PLUGIN_AUTOLOAD=1`）：
+方向跟随训练段 IC 符号、预测因子的净年化为正、与风格正交的因子保留度 >0.5、
+三道门标记与阈值一致、`_match_truth` 的大小写与前缀兜底。
 
 
