@@ -56,6 +56,23 @@ def audit_panel(panel: pd.DataFrame, L: list[str]) -> None:
     cnt = panel.groupby("code")["date"].nunique()
     L.append(f"- 每只交易日数：中位 {int(cnt.median())}，最少 {int(cnt.min())}；"
              f"不足 1000 天的 {int((cnt < 1000).sum())} 只")
+    # 停牌缺口：面板里停牌日是「整行缺失」而不是 is_suspended=True
+    cal = pd.Series(sorted(pd.unique(panel["date"])))
+    pos = {d: i for i, d in enumerate(cal)}
+    idx = panel["date"].map(pos)
+    tmp = pd.DataFrame({"code": panel["code"], "i": idx})
+    span = tmp.groupby("code")["i"].agg(lambda s: s.max() - s.min() + 1)
+    gap_rows = int((span - cnt).sum())
+    L.append(f"- 样本内缺口 **{gap_rows}** 行（{gap_rows / int(span.sum()):.1%}），"
+             f"有缺口的股票 {int((span - cnt > 0).sum())} 只 → 停牌日是被整行删掉的，不是 is_suspended 标记")
+    if {"close", "prev_close", "daily_return"} <= set(panel.columns):
+        d = panel.sort_values(["code", "date"])
+        d = d.assign(**{"_i": d["date"].map(pos)})
+        d["_gap"] = d.groupby("code")["_i"].diff() > 1
+        stale = d[d["_gap"]]
+        L.append(f"- 断档后首发行 {len(stale)} 行，其中 |日收益|>20% 的 **{int((stale['daily_return'].abs() > 0.2).sum())}** 行"
+                 f"（全表 |日收益|>20% 共 {int((d['daily_return'].abs() > 0.2).sum())} 行，正常行 99 分位 "
+                 f"{float(d.loc[~d['_gap'], 'daily_return'].quantile(0.99)):.4f}）→ 停牌跨期被当成一天，污染 IC/回测收益")
     py = panel.groupby(panel["date"].dt.year)["code"].nunique()
     L.append(f"- 每年横截面只数：{py.to_dict()}")
     L.append("")
@@ -71,13 +88,19 @@ def audit_panel(panel: pd.DataFrame, L: list[str]) -> None:
     n_st = int(panel["is_st"].sum()) if "is_st" in panel.columns else -1
     L.append("")
     L.append(f"- `is_suspended` 为 True 的仅 **{n_susp}** 行（占 {n_susp/len(panel):.4%}）"
-             " → 停牌标记基本是摆设，停牌日没被剔除")
+             " → 停牌日不在表内（整行缺失），这个标记基本没被用到")
     L.append(f"- `is_st` 为 True 仅 **{n_st}** 行 → ST 无法作为可交易性过滤")
-    if {"limit_up", "close"} <= set(panel.columns):
-        last = panel[panel["date"] == panel["date"].max()]
-        ratio = (last["limit_up"] / last["close"]).dropna()
-        L.append(f"- `limit_up/close` 分位 {[round(float(ratio.quantile(q)), 4) for q in (0.01, 0.5, 0.99)]}"
-                 " → 涨跌停按「上一日收盘 ×(1+10%)」一刀切，创业板/科创板 20% 档没区分")
+    if {"limit_up", "prev_close", "code"} <= set(panel.columns):
+        # 实测：主板 1.10 / 创业板+科创板 1.20 已正确区分（SZ302 未覆盖，286 行）
+        r = (panel["limit_up"] / panel["prev_close"]).round(2)
+        by = panel.assign(r=r, pref=panel["code"].str[:5]).groupby("pref")["r"].agg(
+            lambda s: s.mode().iloc[0] if len(s) else float("nan"))
+        exp = by.index.to_series().map(
+            lambda p: 1.2 if p in ("SH688", "SZ300", "SZ301") else 1.1)
+        bad = by[~np.isclose(by.astype(float), exp.astype(float))].to_dict()
+        L.append(f"- 涨跌停档位按代码前缀区分（主板 1.10 / 创业板·科创板 1.20）实测`mode`匹配："
+                 f"不一致前缀 {bad or '无'} → 之前「一刀切 10%」的说法不成立；"
+                 f"仍缺 SZ302（注册制新股前 5 日无涨跌停）与 ST 5% 档")
     L.append("")
 
 
