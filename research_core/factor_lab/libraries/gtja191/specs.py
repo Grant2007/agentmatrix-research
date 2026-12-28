@@ -74,12 +74,72 @@ GTJA191_IMPLEMENTED_DETAILS: dict[int, dict[str, object]] = {
         "required_fields": ["close"],
         "parameters": {"std_window": 20, "max_window": 5},
     },
+    11: {
+        "formula": "SUM(((CLOSE-LOW)-(HIGH-CLOSE))/(HIGH-LOW)*VOLUME, 6)",
+        "description": "日内收盘位置乘以成交量，做 6 日累加。",
+        "required_fields": ["high", "low", "close", "volume"],
+        "parameters": {"sum_window": 6},
+    },
+    12: {
+        "formula": "RANK(OPEN-MEAN(VWAP,10)) * (-1*RANK(ABS(CLOSE-VWAP)))",
+        "description": "开盘价相对 10 日均 VWAP 的偏离，与收盘价偏离 VWAP 的绝对值排序相乘。",
+        "required_fields": ["open", "close", "volume", "amount"],
+        "parameters": {"vwap_window": 10},
+    },
+    13: {
+        "formula": "SQRT(HIGH-LOW) - VWAP",
+        "description": "振幅平方根减去 VWAP。",
+        "required_fields": ["high", "low", "amount", "volume"],
+        "parameters": {},
+    },
+    14: {
+        "formula": "DELTA(CLOSE, 5)",
+        "description": "收盘价 5 日变化。",
+        "required_fields": ["close"],
+        "parameters": {"delta_window": 5},
+    },
+    15: {
+        "formula": "OPEN/DELAY(CLOSE,1)-1",
+        "description": "开盘价相对前收盘的跳空幅度。",
+        "required_fields": ["open", "close"],
+        "parameters": {"delay_window": 1},
+    },
+    16: {
+        "formula": "(-1*TSMAX(CORR(RANK(VOLUME), RANK(VWAP), 5), 5))",
+        "description": "成交量排序与 VWAP 排序的 5 日相关，取短窗最大值后反向。",
+        "required_fields": ["volume", "amount"],
+        "parameters": {"corr_window": 5, "max_window": 5},
+    },
+    17: {
+        "formula": "RANK(VWAP-TSMAX(VWAP,15)) ** DELTA(CLOSE,5)",
+        "description": "VWAP 相对 15 日高点的位置排序，以 5 日价格变化为指数。",
+        "required_fields": ["close", "volume", "amount"],
+        "parameters": {"max_window": 15, "delta_window": 5},
+    },
+    18: {
+        "formula": "CLOSE/DELAY(CLOSE,5)",
+        "description": "收盘价 5 日比值。",
+        "required_fields": ["close"],
+        "parameters": {"delay_window": 5},
+    },
+    19: {
+        "formula": "SUM(((CLOSE<DELAY(CLOSE,5)) ? (CLOSE-DELAY(CLOSE,5))/DELAY(CLOSE,5) : (CLOSE-DELAY(CLOSE,5))/CLOSE), ...) ",
+        "description": "按涨跌方向分别用前收/当前收归一化的 5 日变化（逐日）。",
+        "required_fields": ["close"],
+        "parameters": {"delay_window": 5},
+    },
+    20: {
+        "formula": "(CLOSE-DELAY(CLOSE,6))/DELAY(CLOSE,6)*100",
+        "description": "收盘价 6 日涨跌幅（百分比）。",
+        "required_fields": ["close"],
+        "parameters": {"delay_window": 6},
+    },
 }
 
 
 def gtja191_specs() -> list[FactorResearchSpec]:
     specs: list[FactorResearchSpec] = []
-    for idx in range(1, 11):
+    for idx in range(1, 21):
         details = GTJA191_IMPLEMENTED_DETAILS[idx]
         specs.append(
             FactorResearchSpec(

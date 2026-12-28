@@ -15,10 +15,11 @@ from research_core.factor_lab.operators import (
     ts_mean,
     ts_min,
     ts_rank,
+    ts_sum,
 )
 
 
-IMPLEMENTED_GTJA191_FACTORS = tuple(f"alpha{i}" for i in range(1, 11))
+IMPLEMENTED_GTJA191_FACTORS = tuple(f"alpha{i}" for i in range(1, 21))
 
 
 def _sma_gtja(series: pd.Series, n: int, m: int) -> pd.Series:
@@ -39,6 +40,15 @@ def _sma_gtja(series: pd.Series, n: int, m: int) -> pd.Series:
 
 def _cs_rank(df: pd.DataFrame, series: pd.Series, name: str) -> pd.Series:
     return cross_sectional_rank(df.assign(**{name: series}), name)
+
+
+def _vwap(df: pd.DataFrame) -> pd.Series:
+    """VWAP：面板可能只有 total_turnover（qlib $amount×1000），补成 amount 再算。"""
+    if "amount" in df.columns:
+        return compute_vwap(df)
+    if "total_turnover" in df.columns:
+        return compute_vwap(df.assign(amount=df["total_turnover"]))
+    return compute_vwap(df.assign(amount=pd.Series(np.nan, index=df.index)))
 
 
 def _alpha1(df: pd.DataFrame) -> pd.Series:
@@ -127,6 +137,71 @@ def _alpha10(df: pd.DataFrame) -> pd.Series:
     return _cs_rank(df, tsmax_sq, "tsmax_sq")
 
 
+def _alpha11(df: pd.DataFrame) -> pd.Series:
+    spread = safe_div(
+        (df["close"] - df["low"]) - (df["high"] - df["close"]),
+        (df["high"] - df["low"]).replace(0, np.nan),
+    )
+    return ts_sum(df.assign(spread_vol=spread * df["volume"]), "spread_vol", 6)
+
+
+def _alpha12(df: pd.DataFrame) -> pd.Series:
+    vwap = _vwap(df)
+    vwap10 = ts_mean(df.assign(vwap=vwap), "vwap", 10)
+    part1 = _cs_rank(df, df["open"] - vwap10, "open_minus_vwap10")
+    part2 = -_cs_rank(df, (df["close"] - vwap).abs(), "abs_close_vwap")
+    return part1 * part2
+
+
+def _alpha13(df: pd.DataFrame) -> pd.Series:
+    vwap = _vwap(df)
+    return np.sqrt((df["high"] - df["low"]).clip(lower=0.0)) - vwap
+
+
+def _alpha14(df: pd.DataFrame) -> pd.Series:
+    return ts_delta(df, "close", 5)
+
+
+def _alpha15(df: pd.DataFrame) -> pd.Series:
+    return safe_div(df["open"], ts_delay(df, "close", 1).replace(0, np.nan)) - 1.0
+
+
+def _alpha16(df: pd.DataFrame) -> pd.Series:
+    vwap = _vwap(df)
+    rank_vol = _cs_rank(df, df["volume"], "rank_vol")
+    rank_vwap = _cs_rank(df, vwap, "rank_vwap")
+    corr = rolling_corr(
+        df.assign(rank_vol=rank_vol, rank_vwap=rank_vwap), "rank_vol", "rank_vwap", 5
+    )
+    return -ts_max(df.assign(corr_rv=corr), "corr_rv", 5)
+
+
+def _alpha17(df: pd.DataFrame) -> pd.Series:
+    vwap = _vwap(df)
+    tsmax_vwap = ts_max(df.assign(vwap=vwap), "vwap", 15)
+    base = _cs_rank(df, vwap - tsmax_vwap, "vwap_minus_tsmax")
+    exponent = ts_delta(df, "close", 5).clip(-5.0, 5.0)
+    return base.pow(exponent)
+
+
+def _alpha18(df: pd.DataFrame) -> pd.Series:
+    return safe_div(df["close"], ts_delay(df, "close", 5).replace(0, np.nan))
+
+
+def _alpha19(df: pd.DataFrame) -> pd.Series:
+    delay5 = ts_delay(df, "close", 5)
+    falling = df["close"] < delay5
+    rising = df["close"] > delay5
+    part_down = safe_div(df["close"] - delay5, delay5).where(falling, 0.0)
+    part_up = safe_div(df["close"] - delay5, df["close"]).where(rising, 0.0)
+    return part_down + part_up
+
+
+def _alpha20(df: pd.DataFrame) -> pd.Series:
+    delay6 = ts_delay(df, "close", 6)
+    return safe_div(df["close"] - delay6, delay6.replace(0, np.nan)) * 100.0
+
+
 _FACTOR_FUNCTIONS = {
     "alpha1": _alpha1,
     "alpha2": _alpha2,
@@ -138,6 +213,16 @@ _FACTOR_FUNCTIONS = {
     "alpha8": _alpha8,
     "alpha9": _alpha9,
     "alpha10": _alpha10,
+    "alpha11": _alpha11,
+    "alpha12": _alpha12,
+    "alpha13": _alpha13,
+    "alpha14": _alpha14,
+    "alpha15": _alpha15,
+    "alpha16": _alpha16,
+    "alpha17": _alpha17,
+    "alpha18": _alpha18,
+    "alpha19": _alpha19,
+    "alpha20": _alpha20,
 }
 
 
