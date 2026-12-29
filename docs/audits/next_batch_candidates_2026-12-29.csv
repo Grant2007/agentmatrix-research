@@ -1,0 +1,14 @@
+﻿factor,abs_raw_ic,ic_gate_ok,retention,pred_net,max_corr_pool,max_corr_pool_which,max_corr_cand,max_corr_cand_which,verdict
+a158_RSQR20,0.0148,True,0.773,0.0496,0.116,wq_alpha40,0.154,a158_IMIN60,可送
+alpha7,0.0225,True,1.236,0.0457,0.344,gtja_alpha12,0.356,q33_log_price,可送
+a158_CORR10,0.0408,True,0.513,0.0377,0.748,wq_alpha40,0.233,alpha35,撞同族(wq_alpha40)
+a158_IMIN60,0.0255,True,0.997,0.0366,0.721,a158_beta60,0.846,a158_IMXD60,撞同族(a158_beta60)
+a158_IMXD60,0.0391,True,0.88,0.0356,0.849,a158_imax60,0.846,a158_IMIN60,撞同族(a158_imax60)
+a158_VSTD60,0.005,False,3.638,0.0305,0.16,a158_cord60,0.363,a158_WVMA60,死:IC门
+q33_log_price,0.0556,True,0.649,0.0281,0.997,gtja_alpha12,0.999,alpha41,撞同族(gtja_alpha12)
+a158_WVMA60,0.0098,False,1.022,0.0237,0.241,a158_cord60,0.363,a158_VSTD60,死:IC门
+alpha41,0.0554,True,0.615,0.022,0.997,gtja_alpha12,0.999,q33_log_price,撞同族(gtja_alpha12)
+q33_vol_convergence,0.0367,True,0.737,0.0193,0.233,a158_imax60,0.305,a158_VSTD60,可送
+alpha35,0.0007,False,5.308,0.0161,0.222,wq_alpha44,0.664,a158_RSV5,死:IC门
+a158_RSV5,0.0064,False,0.747,0.0117,0.103,wq_alpha44,0.664,alpha35,死:IC门
+a158_RSQR60,0.0042,False,2.152,0.0049,0.188,a158_corr30,0.124,q33_vol_convergence,死:IC门
